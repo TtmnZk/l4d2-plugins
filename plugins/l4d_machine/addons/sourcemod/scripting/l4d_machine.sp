@@ -112,7 +112,7 @@ public Plugin myinfo =
 	name = "Machine",
 	author = "Pan Xiaohai (SM 1.12+ adapted)",
 	description = "Intelligent Machine Gun for L4D & L4D2",
-	version = "1.17",
+	version = "1.18",
 	url = "https://forums.alliedmods.net/showthread.php?p=1531345"
 };
 
@@ -2041,7 +2041,7 @@ void ScanAndShotEnemy(int index, float time, float interval)
 		if (time >= g_fGunFireTime[index] && g_iGunAmmo[index] > 0)
 		{
 			g_fGunFireTime[index] = time + g_fFireInterval;
-			Shot(user, index, gun, g_iGunTeam[index], gunPos, gunPos, newGunAngle, 0, newEnemy, hitPos, true);
+			Shot(user, index, g_iGunTeam[index], gunPos, newGunAngle, newEnemy, hitPos);
 			g_iGunAmmo[index]--;
 			g_iAmmoIndicator[index]++;
 
@@ -2135,7 +2135,7 @@ void ScanAndShotCarried(int index, int carrier, float time, float interval)
 		{
 			g_fGunFireTime[index] = time + g_fFireInterval;
 
-			Shot(carrier, index, gun, g_iGunTeam[index], gunPos, muzzlePos, g_fGunAimAngle[index], carrier, newEnemy, hitPos, true);
+			Shot(carrier, index, g_iGunTeam[index], muzzlePos, g_fGunAimAngle[index], newEnemy, hitPos);
 			g_iGunAmmo[index]--;
 			g_iAmmoIndicator[index]++;
 
@@ -2271,194 +2271,92 @@ void UpdateGunFiringAndHeat(int index, int gun, float time, float interval)
 
 int IsEnemyVisible(int gun, int ent, const float gunPos[3], float hitPos[3], float angle[3], int team, int ignoreClient = 0)
 {
-	if (ent <= 0 || !IsValidEntity(ent))
+	if (!IsValidEnemy(ent, team))
 		return 0;
 
-	GetEntPropVector(ent, Prop_Send, "m_vecOrigin", hitPos);
+	float targetPos[3];
+	GetEntPropVector(ent, Prop_Send, "m_vecOrigin", targetPos);
 	if (ent <= MaxClients)
 	{
 		bool lowProfile = ((GetEntityFlags(ent) & FL_DUCKING) != 0)
-			|| (HasEntProp(ent, Prop_Send, "m_isIncapacitated") && GetEntProp(ent, Prop_Send, "m_isIncapacitated") != 0);
-		hitPos[2] += lowProfile ? 18.0 : 35.0;
+			|| (HasEntProp(ent, Prop_Send, "m_isIncapacitated") && GetEntProp(ent, Prop_Send, "m_isIncapacitated") != 0)
+			|| (g_bL4D2 && HasEntProp(ent, Prop_Send, "m_zombieClass") && GetEntProp(ent, Prop_Send, "m_zombieClass") == 5);
+		targetPos[2] += lowProfile ? 20.0 : 38.0;
 	}
 	else
 	{
-		hitPos[2] += 35.0;
+		targetPos[2] += 35.0;
 	}
 
-	SubtractVectors(hitPos, gunPos, angle);
+	if (GetVectorDistance(gunPos, targetPos) > g_fFireRange)
+		return 0;
+
+	SubtractVectors(targetPos, gunPos, angle);
 	GetVectorAngles(angle, angle);
 
 	g_iTraceIgnoreGun = gun;
 	g_iTraceIgnoreCarrier = ignoreClient;
-	Handle trace = TR_TraceRayFilterEx(gunPos, angle, MASK_SHOT, RayType_Infinite, TraceRayFilterGun);
-	int enemyTeam = (team == 2) ? 3 : 2;
+	Handle trace = TR_TraceRayFilterEx(gunPos, targetPos, MASK_SHOT, RayType_EndPoint, TraceRayFilterGun);
 	int newEnemy = 0;
 
 	if (TR_DidHit(trace))
 	{
-		TR_GetEndPosition(hitPos, trace);
-		newEnemy = TR_GetEntityIndex(trace);
-		if (GetVectorDistance(gunPos, hitPos) > g_fFireRange)
+		int hitEnt = TR_GetEntityIndex(trace);
+		if (hitEnt > 0 && IsValidEnemy(hitEnt, team))
 		{
-			newEnemy = 0;
+			TR_GetEndPosition(hitPos, trace);
+			if (GetVectorDistance(gunPos, hitPos) <= g_fFireRange)
+			{
+				newEnemy = hitEnt;
+			}
 		}
 	}
 	else
 	{
+		// Nothing obstructed the segment [gunPos, targetPos]
+		CopyVector(targetPos, hitPos);
 		newEnemy = ent;
 	}
+
 	delete trace;
-
-	if (newEnemy > 0)
-	{
-		if (newEnemy <= MaxClients)
-		{
-			if (!IsClientInGame(newEnemy) || !IsPlayerAlive(newEnemy) || GetClientTeam(newEnemy) != enemyTeam || (enemyTeam == 3 && IsClientGhost(newEnemy)))
-			{
-				newEnemy = 0;
-			}
-		}
-		else if (enemyTeam == 3 && IsValidEntity(newEnemy))
-		{
-			char classname[32];
-			GetEntityClassname(newEnemy, classname, sizeof(classname));
-			if (!StrEqual(classname, "infected", true) && !StrEqual(classname, "witch", true))
-			{
-				newEnemy = 0;
-			}
-		}
-		else
-		{
-			newEnemy = 0;
-		}
-	}
-
 	return newEnemy;
 }
 
-void Shot(int client, int index, int gun, int team, const float tracePos[3], const float muzzlePos[3], const float shotAngle[3], int ignoreClient = 0, int lockedEnemy = 0, const float lockedHitPos[3] = NULL_VECTOR, bool aimLocked = false)
+void Shot(int client, int index, int team, const float muzzlePos[3], const float shotAngle[3], int enemy, const float hitPos[3])
 {
-	float temp[3], ang[3];
-	GetAngleVectors(shotAngle, temp, NULL_VECTOR, NULL_VECTOR);
-	NormalizeVector(temp, temp);
+	if (enemy <= 0 || !IsValidEnemy(enemy, team))
+		return;
 
-	float acc = 0.004;
-	temp[0] += GetRandomFloat(-1.0, 1.0) * acc;
-	temp[1] += GetRandomFloat(-1.0, 1.0) * acc;
-	temp[2] += GetRandomFloat(-1.0, 1.0) * acc;
-	GetVectorAngles(temp, ang);
+	DrawInfraredLaser(index, muzzlePos, hitPos, GetEngineTime());
 
-	g_iTraceIgnoreGun = gun;
-	g_iTraceIgnoreCarrier = ignoreClient;
-	Handle trace = TR_TraceRayFilterEx(tracePos, ang, MASK_SHOT, RayType_Infinite, TraceRayFilterGun);
-	if (TR_DidHit(trace))
+	int attacker = (client > 0 && client <= MaxClients && IsClientInGame(client) && IsPlayerAlive(client)) ? client : 0;
+	ApplyAutoFireDamage(index, enemy, attacker, team);
+
+	float direction[3];
+	GetAngleVectors(shotAngle, direction, NULL_VECTOR, NULL_VECTOR);
+	ScaleVector(direction, -1.0);
+	GetVectorAngles(direction, direction);
+
+	bool blood = (enemy <= MaxClients);
+	if (!g_bL4D2 || blood)
 	{
-		float hitPos[3];
-		TR_GetEndPosition(hitPos, trace);
-		int rawHitEnt = TR_GetEntityIndex(trace);
-		int enemy = rawHitEnt;
-
-		bool blood = false;
-		if (enemy > 0 && IsValidEntity(enemy))
-		{
-			if (enemy <= MaxClients)
-			{
-				if (!IsClientInGame(enemy) || GetClientTeam(enemy) == team)
-				{
-					enemy = 0;
-				}
-				else
-				{
-					blood = true;
-				}
-			}
-			else if (team == 2)
-			{
-				char classname[32];
-				GetEntityClassname(enemy, classname, sizeof(classname));
-				if (!StrEqual(classname, "infected") && !StrEqual(classname, "witch"))
-				{
-					enemy = 0;
-				}
-			}
-			else
-			{
-				enemy = 0;
-			}
-		}
-		else
-		{
-			enemy = 0;
-		}
-
-		if (enemy == 0 && aimLocked && lockedEnemy > 0 && IsValidEnemy(lockedEnemy, team))
-		{
-			float lockedDist = GetVectorDistance(tracePos, lockedHitPos);
-			float traceDist = GetVectorDistance(tracePos, hitPos);
-			if (traceDist + 24.0 >= lockedDist)
-			{
-				enemy = lockedEnemy;
-				CopyVector(lockedHitPos, hitPos);
-				blood = (enemy <= MaxClients);
-			}
-		}
-
-		DrawInfraredLaser(index, muzzlePos, hitPos, GetEngineTime());
-
-		if (enemy > 0)
-		{
-			int attacker = (client > 0 && client <= MaxClients && IsClientInGame(client) && IsPlayerAlive(client)) ? client : 0;
-			ApplyAutoFireDamage(index, enemy, attacker, team);
-
-			float direction[3];
-			GetAngleVectors(ang, direction, NULL_VECTOR, NULL_VECTOR);
-			ScaleVector(direction, -1.0);
-			GetVectorAngles(direction, direction);
-
-			if (!g_bL4D2 || blood)
-			{
-				ShowParticle(hitPos, direction, PARTICLE_BLOOD, 0.1);
-			}
-			if (GetEffectiveAmmoType(index) == 1)
-			{
-				ShowParticle(hitPos, direction, PARTICLE_MUZZLE_FLASH, 0.06);
-			}
-			EmitSoundToAll(SOUND_IMPACT1, SOUND_FROM_WORLD, SNDCHAN_AUTO, SNDLEVEL_NORMAL, SND_NOFLAGS, 1.0, SNDPITCH_NORMAL, -1, hitPos);
-		}
-		else
-		{
-			if (g_bDebugMode)
-			{
-				float now = GetEngineTime();
-				if (now - g_fLastDebugPrint >= 0.5)
-				{
-					g_fLastDebugPrint = now;
-					PrintToChatAll("[MG Debug] MISS team=%d rawHit=%d locked=%d aimLocked=%d", team, rawHitEnt, lockedEnemy, aimLocked);
-				}
-			}
-
-			float direction[3];
-			direction[0] = GetRandomFloat(-1.0, 1.0);
-			direction[1] = GetRandomFloat(-1.0, 1.0);
-			direction[2] = GetRandomFloat(-1.0, 1.0);
-			TE_SetupSparks(hitPos, direction, 1, 3);
-			TE_SendToAll();
-			EmitSoundToAll(SOUND_IMPACT2, SOUND_FROM_WORLD, SNDCHAN_AUTO, SNDLEVEL_NORMAL, SND_NOFLAGS, 1.0, SNDPITCH_NORMAL, -1, hitPos);
-		}
-
-		ShowMuzzleFlash(muzzlePos, ang);
-		if (g_bL4D2)
-		{
-			ShowTrack(muzzlePos, hitPos);
-		}
-		if (g_iGunType[index] == 1)
-		{
-			EmitSoundToAll(SOUND_FIRE, SOUND_FROM_WORLD, SNDCHAN_WEAPON, SNDLEVEL_NORMAL, SND_NOFLAGS, 1.0, SNDPITCH_NORMAL, -1, muzzlePos);
-		}
+		ShowParticle(hitPos, direction, PARTICLE_BLOOD, 0.1);
 	}
+	if (GetEffectiveAmmoType(index) == 1)
+	{
+		ShowParticle(hitPos, direction, PARTICLE_MUZZLE_FLASH, 0.06);
+	}
+	EmitSoundToAll(SOUND_IMPACT1, SOUND_FROM_WORLD, SNDCHAN_AUTO, SNDLEVEL_NORMAL, SND_NOFLAGS, 1.0, SNDPITCH_NORMAL, -1, hitPos);
 
-	delete trace;
+	ShowMuzzleFlash(muzzlePos, shotAngle);
+	if (g_bL4D2)
+	{
+		ShowTrack(muzzlePos, hitPos);
+	}
+	if (g_iGunType[index] == 1)
+	{
+		EmitSoundToAll(SOUND_FIRE, SOUND_FROM_WORLD, SNDCHAN_WEAPON, SNDLEVEL_NORMAL, SND_NOFLAGS, 1.0, SNDPITCH_NORMAL, -1, muzzlePos);
+	}
 }
 
 float NormalizeAngle(float angle)
