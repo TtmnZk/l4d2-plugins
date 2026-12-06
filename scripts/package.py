@@ -66,7 +66,7 @@ def main() -> None:
         build_bundle_zip("l4d2-plugins-all.zip"),
         build_bundle_zip("l4d2-plugins-linux.zip", exclude_suffixes=(".dll",)),
         build_bundle_zip("l4d2-plugins-windows.zip", exclude_suffixes=(".so",)),
-        build_machine_zip("l4d_machine-v1.11.zip"),
+        build_machine_zip("l4d_machine-v1.12.zip"),
         build_voice_zip("l4d2_voice_audio-all.zip"),
     ]
     for p in outputs:
