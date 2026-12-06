@@ -24,6 +24,7 @@
 #define SOUND_FIRE               "weapons/50cal/50cal_shoot.wav"
 #define MODEL_GUN                "models/w_models/weapons/w_minigun.mdl"
 #define MODEL_GUN2               "models/w_models/weapons/50cal.mdl"
+#define SPRITE_CORE              "materials/sprites/glow01.vmt"
 
 int g_iMachineCount = 0;
 int g_iGameMode = 0;
@@ -45,6 +46,7 @@ int g_iGunEnemyRef[MAX_MACHINES];
 int g_iGunTeam[MAX_MACHINES];
 int g_iGunAmmo[MAX_MACHINES];
 int g_iAmmoIndicator[MAX_MACHINES];
+int g_iGunSpriteRef[MAX_MACHINES];
 
 int g_iGunCarrier[MAX_MACHINES];
 float g_fGunCarrierOrigin[MAX_MACHINES][3];
@@ -58,6 +60,7 @@ float g_fGunFireTotalTime[MAX_MACHINES];
 int g_iGunScanIndex[MAX_MACHINES];
 float g_fGunHealth[MAX_MACHINES];
 float g_fGunDamageRemainder[MAX_MACHINES];
+float g_fGunLastLaserTime[MAX_MACHINES];
 
 float g_fPressTime[MAX_MACHINES];
 float g_fLastTime[MAX_MACHINES];
@@ -65,6 +68,10 @@ bool g_bWaitUseRelease[MAX_MACHINES];
 
 int g_iPrevButtons[MAXPLAYERS + 1];
 float g_fLastCarryDropTime[MAXPLAYERS + 1];
+float g_fLastSISpawnRollTime[MAXPLAYERS + 1];
+
+ArrayList g_hVanillaGuns = null;
+int g_iLaserModel = -1;
 
 int g_iPointHurtRef = INVALID_ENT_REFERENCE;
 int g_iTraceIgnoreGun = -1;
@@ -84,11 +91,12 @@ ConVar g_cvAmmoRefill;
 ConVar g_cvAllowCarry;
 ConVar g_cvInfectedCarry;
 ConVar g_cvInfectedAmmoType;
+ConVar g_cvSISpawnChance;
+ConVar g_cvTankSpawnChance;
 ConVar g_cvSleepTime;
 ConVar g_cvFireRate;
 ConVar g_cvHealth;
 ConVar g_cvBetrayChance;
-ConVar g_cvLimit;
 ConVar g_cvAutoDamageScale;
 ConVar g_cvDamageMode;
 
@@ -103,7 +111,7 @@ public Plugin myinfo =
 	name = "Machine",
 	author = "Pan Xiaohai (SM 1.12+ adapted)",
 	description = "Intelligent Machine Gun for L4D & L4D2",
-	version = "1.12",
+	version = "1.13",
 	url = "https://forums.alliedmods.net/showthread.php?p=1531345"
 };
 
@@ -140,14 +148,18 @@ public void OnPluginStart()
 	g_cvAmmoCount    = CreateConVar("l4d_machine_ammo_count", "2000", "ammo count");
 	g_cvAmmoType     = CreateConVar("l4d_machine_ammo_type", "0", "0: normal, 1:incendiary, 2:explosive");
 	g_cvAmmoRefill   = CreateConVar("l4d_machine_ammo_refill", "1", "0:disable, 1:enable");
+	g_hVanillaGuns = new ArrayList();
+
 	g_cvAllowCarry       = CreateConVar("l4d_machine_allow_carry", "1", "0:disable carry, 1:every one, 2:only creator");
 	g_cvInfectedCarry    = CreateConVar("l4d_machine_infected_carry", "1", "0:disable infected carry, 1:infected can carry any gun, 2:infected can only carry betrayed gun");
 	g_cvInfectedAmmoType = CreateConVar("l4d_machine_infected_ammo_type", "1", "ammo type when carried by infected (0:normal, 1:incendiary, 2:explosive)");
+	g_cvSISpawnChance    = CreateConVar("l4d_machine_si_spawn_chance", "5.0", "chance (0-100) for a spawned special infected (non-Tank) to carry an auto-targeting machine gun");
+	g_cvTankSpawnChance  = CreateConVar("l4d_machine_tank_spawn_chance", "20.0", "chance (0-100) for a spawned Tank to carry an auto-targeting machine gun");
 	g_cvSleepTime        = CreateConVar("l4d_machine_sleep_time", "300.0", "how many seconds does a gun go to sleep while no enemy, must > 0");
 	g_cvFireRate     = CreateConVar("l4d_machine_fire_rate", "10", "rate of fire, how many shots per second [5, 30]");
 	g_cvHealth       = CreateConVar("l4d_machine_health", "500.0", "gun's health");
 	g_cvBetrayChance    = CreateConVar("l4d_machine_betray_chance", "2.0", "betray chance");
-	g_cvLimit           = CreateConVar("l4d_machine_limit", "1", "max spawn count per player per round");
+	CreateConVar("l4d_machine_limit", "1", "legacy cvar (vanilla !machine/!mg has no spawn limit)");
 	g_cvAutoDamageScale = CreateConVar("l4d_machine_auto_damage_scale", "0.3333", "auto-targeting damage multiplier relative to player-controlled damage (default 1/3)");
 	g_cvDamageMode      = CreateConVar("l4d_machine_damage_mode", "0", "0: scale native player-controlled gun DPS by auto_damage_scale, 1: use l4d_machine_damage_to_infected * auto_damage_scale");
 
@@ -165,6 +177,7 @@ public void OnPluginStart()
 		cvGameMode.AddChangeHook(OnGameModeChanged);
 	}
 
+	HookEvent("player_spawn", Event_PlayerSpawn);
 	HookEvent("player_bot_replace", Event_PlayerBotReplace);
 	HookEvent("witch_harasser_set", Event_WitchHarasserSet);
 	HookEvent("player_death", Event_PlayerDeath);
@@ -178,7 +191,10 @@ public void OnPluginStart()
 	HookEvent("map_transition", Event_RoundEnd);
 
 	RegConsoleCmd("sm_machine", Cmd_Machine);
+	RegConsoleCmd("sm_mg", Cmd_Machine);
 	RegConsoleCmd("sm_removemachine", Cmd_RemoveMachine);
+	RegConsoleCmd("sm_rmg", Cmd_RemoveMachine);
+	RegAdminCmd("sm_smartmg", Cmd_SmartMachine, ADMFLAG_GENERIC);
 
 	ResetAllState(false);
 	UpdateCachedConVars();
@@ -195,6 +211,8 @@ public void OnMapStart()
 
 	PrecacheModel(MODEL_GUN, true);
 	PrecacheModel(MODEL_GUN2, true);
+	PrecacheModel(SPRITE_CORE, true);
+	g_iLaserModel = PrecacheModel(g_bL4D2 ? "materials/sprites/laserbeam.vmt" : "materials/sprites/laser.vmt", true);
 
 	PrecacheSound(SOUND_FIRE, true);
 	PrecacheSound(SOUND_IMPACT1, true);
@@ -224,11 +242,12 @@ public void OnClientDisconnect(int client)
 	if (client <= 0 || client > MaxClients)
 		return;
 
-	StopClientCarry(client);
+	StopClientCarry(client, true);
 	g_iUseCount[client] = 0;
 	g_iShowMsg[client] = 0;
 	g_iPrevButtons[client] = 0;
 	g_fLastCarryDropTime[client] = 0.0;
+	g_fLastSISpawnRollTime[client] = 0.0;
 
 	for (int i = 0; i < g_iMachineCount; i++)
 	{
@@ -354,12 +373,55 @@ public void Event_PlayerBotReplace(Event event, const char[] name, bool dontBroa
 	StopClientCarry(bot);
 }
 
+public void Event_PlayerSpawn(Event event, const char[] name, bool dontBroadcast)
+{
+	if (!CanUse()) return;
+
+	int userid = event.GetInt("userid");
+	int client = GetClientOfUserId(userid);
+	if (client > 0 && client <= MaxClients && IsClientInGame(client) && GetClientTeam(client) == 3)
+	{
+		CreateTimer(0.25, Timer_CheckSISpawn, userid, TIMER_FLAG_NO_MAPCHANGE);
+	}
+}
+
+public Action Timer_CheckSISpawn(Handle timer, any userid)
+{
+	if (!CanUse())
+		return Plugin_Stop;
+
+	int client = GetClientOfUserId(userid);
+	if (client <= 0 || client > MaxClients || !IsClientInGame(client) || !IsPlayerAlive(client))
+		return Plugin_Stop;
+
+	if (GetClientTeam(client) != 3 || IsClientGhost(client) || FindCarryIndex(client) >= 0)
+		return Plugin_Stop;
+
+	float now = GetEngineTime();
+	if (now - g_fLastSISpawnRollTime[client] < 2.0)
+		return Plugin_Stop;
+	g_fLastSISpawnRollTime[client] = now;
+
+	int maxCount = g_cvMaxCount.IntValue;
+	if (maxCount > MAX_MACHINES)
+		maxCount = MAX_MACHINES;
+	if (g_iMachineCount >= maxCount)
+		return Plugin_Stop;
+
+	float chance = IsClientTank(client) ? g_cvTankSpawnChance.FloatValue : g_cvSISpawnChance.FloatValue;
+	if (chance <= 0.0 || GetRandomFloat(0.0, 100.0) >= chance)
+		return Plugin_Stop;
+
+	CreateSmartMachineForInfected(client);
+	return Plugin_Stop;
+}
+
 public void Event_PlayerDeath(Event event, const char[] name, bool dontBroadcast)
 {
 	if (!CanUse()) return;
 
 	int victim = GetClientOfUserId(event.GetInt("userid"));
-	StopClientCarry(victim);
+	StopClientCarry(victim, true);
 }
 
 public void Event_WitchHarasserSet(Event event, const char[] name, bool dontBroadcast)
@@ -404,12 +466,33 @@ public Action Cmd_Machine(int client, int args)
 		return Plugin_Handled;
 	}
 
-	int limit = g_cvLimit.IntValue;
-	if (g_iUseCount[client] >= limit)
+	char arg[32];
+	GetCmdArg(1, arg, sizeof(arg));
+	int type;
+	if (arg[0] == '\0')
 	{
-		PrintToChat(client, "You cannot use it more than %d times", limit);
-		return Plugin_Handled;
+		type = GetRandomInt(0, 1);
 	}
+	else if (StrEqual(arg, "0"))
+	{
+		type = 0;
+	}
+	else
+	{
+		type = 1;
+	}
+
+	CreateVanillaMachine(client, type);
+	return Plugin_Handled;
+}
+
+public Action Cmd_SmartMachine(int client, int args)
+{
+	if (!CanUse())
+		return Plugin_Handled;
+
+	if (client <= 0 || client > MaxClients || !IsClientInGame(client) || !IsPlayerAlive(client) || GetClientTeam(client) != 2)
+		return Plugin_Handled;
 
 	char arg[32];
 	GetCmdArg(1, arg, sizeof(arg));
@@ -441,23 +524,31 @@ public Action Cmd_RemoveMachine(int client, int args)
 		return Plugin_Handled;
 
 	int index = FindGunIndex(gun);
-	if (index < 0)
-		return Plugin_Handled;
-
-	if (GetUserFlagBits(client) != 0)
+	if (index >= 0)
 	{
-		RemoveMachine(index);
+		if (GetUserFlagBits(client) != 0)
+		{
+			RemoveMachine(index);
+			return Plugin_Handled;
+		}
+
+		int owner = g_iGunOwner[index];
+		if (owner == client || owner <= 0 || !IsClientInGame(owner) || !IsPlayerAlive(owner))
+		{
+			RemoveMachine(index);
+		}
+		else
+		{
+			PrintHintText(client, "You cannot remove %N's machine", owner);
+		}
 		return Plugin_Handled;
 	}
 
-	int owner = g_iGunOwner[index];
-	if (owner == client || owner <= 0 || !IsClientInGame(owner) || !IsPlayerAlive(owner))
+	int vanillaIdx = FindVanillaGunIndex(gun);
+	if (vanillaIdx >= 0)
 	{
-		RemoveMachine(index);
-	}
-	else
-	{
-		PrintHintText(client, "You cannot remove %N's machine", owner);
+		RemoveEntity(gun);
+		g_hVanillaGuns.Erase(vanillaIdx);
 	}
 
 	return Plugin_Handled;
@@ -803,10 +894,32 @@ void ResetAllState(bool removeEntities)
 	}
 	g_iPointHurtRef = INVALID_ENT_REFERENCE;
 
+	if (g_hVanillaGuns != null)
+	{
+		if (removeEntities)
+		{
+			for (int i = g_hVanillaGuns.Length - 1; i >= 0; i--)
+			{
+				int vgun = EntRefToEntIndex(g_hVanillaGuns.Get(i));
+				if (vgun != INVALID_ENT_REFERENCE && IsValidEntity(vgun))
+				{
+					RemoveEntity(vgun);
+				}
+			}
+		}
+		g_hVanillaGuns.Clear();
+	}
+
 	for (int i = 0; i < MAX_MACHINES; i++)
 	{
 		if (removeEntities && i < g_iMachineCount)
 		{
+			int sprite = EntRefToEntIndex(g_iGunSpriteRef[i]);
+			if (sprite != INVALID_ENT_REFERENCE && IsValidEntity(sprite))
+			{
+				RemoveEntity(sprite);
+			}
+
 			int gun = EntRefToEntIndex(g_iGunRef[i]);
 			if (gun != INVALID_ENT_REFERENCE && IsValidEntity(gun))
 			{
@@ -821,6 +934,7 @@ void ResetAllState(bool removeEntities)
 		g_iGunUser[i] = 0;
 		g_iGunCarrier[i] = 0;
 		g_iGunEnemyRef[i] = INVALID_ENT_REFERENCE;
+		g_iGunSpriteRef[i] = INVALID_ENT_REFERENCE;
 		g_iGunTeam[i] = 2;
 		g_iGunType[i] = 0;
 		g_iGunAmmo[i] = 0;
@@ -831,6 +945,7 @@ void ResetAllState(bool removeEntities)
 		g_fGunFireStopTime[i] = 0.0;
 		g_fGunFireTotalTime[i] = 0.0;
 		g_fGunLastCarryTime[i] = 0.0;
+		g_fGunLastLaserTime[i] = 0.0;
 		g_fPressTime[i] = 0.0;
 		g_fLastTime[i] = 0.0;
 		g_bWaitUseRelease[i] = false;
@@ -844,6 +959,7 @@ void ResetAllState(bool removeEntities)
 		g_iUseCount[i] = 0;
 		g_iPrevButtons[i] = 0;
 		g_fLastCarryDropTime[i] = 0.0;
+		g_fLastSISpawnRollTime[i] = 0.0;
 	}
 
 	g_iMachineCount = 0;
@@ -900,6 +1016,27 @@ bool IsWitch(int witch)
 	return false;
 }
 
+void CreateVanillaMachine(int client, int type = 0)
+{
+	if (GetEntityCount() >= 1900)
+	{
+		PrintToChat(client, "Too many entities on map, cannot spawn more machine guns");
+		return;
+	}
+
+	if (!IsClientInGame(client) || !IsPlayerAlive(client))
+		return;
+
+	if (!(GetEntityFlags(client) & FL_ONGROUND))
+		return;
+
+	int gun = SpawnGunEntity(client, type, false);
+	if (gun <= 0 || !IsValidEntity(gun))
+		return;
+
+	g_hVanillaGuns.Push(EntIndexToEntRef(gun));
+}
+
 void CreateMachine(int client, int type = 0)
 {
 	int maxCount = g_cvMaxCount.IntValue;
@@ -919,7 +1056,7 @@ void CreateMachine(int client, int type = 0)
 		return;
 
 	int index = g_iMachineCount;
-	int gun = SpawnMiniGun(client, index, type);
+	int gun = SpawnGunEntity(client, type, true, index);
 	if (gun <= 0 || !IsValidEntity(gun))
 		return;
 
@@ -928,9 +1065,11 @@ void CreateMachine(int client, int type = 0)
 	g_fLastTime[index] = GetEngineTime();
 	g_iGunScanIndex[index] = 0;
 	g_iGunEnemyRef[index] = INVALID_ENT_REFERENCE;
+	g_iGunSpriteRef[index] = INVALID_ENT_REFERENCE;
 	g_fGunFireTime[index] = 0.0;
 	g_fGunFireStopTime[index] = 0.0;
 	g_fGunFireTotalTime[index] = 0.0;
+	g_fGunLastLaserTime[index] = 0.0;
 	g_iGunOwner[index] = client;
 	g_iGunUser[index] = client;
 	g_iGunCarrier[index] = 0;
@@ -944,6 +1083,7 @@ void CreateMachine(int client, int type = 0)
 	g_fGunDamageRemainder[index] = 0.0;
 	SetVector(g_fGunAimAngle[index], 0.0, 0.0, 0.0);
 
+	ApplySmartGunVisuals(index, gun, 2);
 	SDKHook(gun, SDKHook_OnTakeDamagePost, OnTakeDamagePost);
 
 	g_iUseCount[client]++;
@@ -956,10 +1096,61 @@ void CreateMachine(int client, int type = 0)
 	}
 }
 
+void CreateSmartMachineForInfected(int client)
+{
+	int maxCount = g_cvMaxCount.IntValue;
+	if (maxCount > MAX_MACHINES)
+		maxCount = MAX_MACHINES;
+
+	if (g_iMachineCount >= maxCount || GetEntityCount() >= 1900)
+		return;
+
+	int index = g_iMachineCount;
+	int type = g_bL4D2 ? GetRandomInt(0, 1) : 0;
+	int gun = SpawnGunEntity(client, type, true, index);
+	if (gun <= 0 || !IsValidEntity(gun))
+		return;
+
+	g_iGunRef[index] = EntIndexToEntRef(gun);
+	g_iGunState[index] = State_Scan;
+	g_fLastTime[index] = GetEngineTime();
+	g_iGunScanIndex[index] = 0;
+	g_iGunEnemyRef[index] = INVALID_ENT_REFERENCE;
+	g_iGunSpriteRef[index] = INVALID_ENT_REFERENCE;
+	g_fGunFireTime[index] = 0.0;
+	g_fGunFireStopTime[index] = 0.0;
+	g_fGunFireTotalTime[index] = 0.0;
+	g_fGunLastLaserTime[index] = 0.0;
+	g_iGunOwner[index] = 0;
+	g_iGunUser[index] = client;
+	g_iGunCarrier[index] = 0;
+	g_iGunTeam[index] = 3;
+	g_iAmmoIndicator[index] = 0;
+	g_fGunLastCarryTime[index] = GetEngineTime();
+	g_iGunAmmo[index] = g_iGunAmmoCount;
+	g_fGunHealth[index] = g_cvHealth.FloatValue;
+	g_fPressTime[index] = 0.0;
+	g_bWaitUseRelease[index] = false;
+	g_fGunDamageRemainder[index] = 0.0;
+	SetVector(g_fGunAimAngle[index], 0.0, 0.0, 0.0);
+
+	SDKHook(gun, SDKHook_OnTakeDamagePost, OnTakeDamagePost);
+	g_iMachineCount++;
+
+	StartCarry(client, gun);
+}
+
 void RemoveMachine(int index)
 {
 	if (index < 0 || index >= g_iMachineCount)
 		return;
+
+	int sprite = EntRefToEntIndex(g_iGunSpriteRef[index]);
+	if (sprite != INVALID_ENT_REFERENCE && IsValidEntity(sprite))
+	{
+		RemoveEntity(sprite);
+	}
+	g_iGunSpriteRef[index] = INVALID_ENT_REFERENCE;
 
 	int gun = EntRefToEntIndex(g_iGunRef[index]);
 	if (gun != INVALID_ENT_REFERENCE && IsValidEntity(gun))
@@ -976,9 +1167,11 @@ void RemoveMachine(int index)
 		g_fLastTime[index] = g_fLastTime[last];
 		g_iGunScanIndex[index] = g_iGunScanIndex[last];
 		g_iGunEnemyRef[index] = g_iGunEnemyRef[last];
+		g_iGunSpriteRef[index] = g_iGunSpriteRef[last];
 		g_fGunFireTime[index] = g_fGunFireTime[last];
 		g_fGunFireStopTime[index] = g_fGunFireStopTime[last];
 		g_fGunFireTotalTime[index] = g_fGunFireTotalTime[last];
+		g_fGunLastLaserTime[index] = g_fGunLastLaserTime[last];
 		g_iGunOwner[index] = g_iGunOwner[last];
 		g_iGunUser[index] = g_iGunUser[last];
 		g_iGunCarrier[index] = g_iGunCarrier[last];
@@ -1002,6 +1195,8 @@ void RemoveMachine(int index)
 	g_iGunUser[last] = 0;
 	g_iGunCarrier[last] = 0;
 	g_iGunEnemyRef[last] = INVALID_ENT_REFERENCE;
+	g_iGunSpriteRef[last] = INVALID_ENT_REFERENCE;
+	g_fGunLastLaserTime[last] = 0.0;
 	g_bWaitUseRelease[last] = false;
 	g_fGunDamageRemainder[last] = 0.0;
 
@@ -1010,10 +1205,10 @@ void RemoveMachine(int index)
 		g_iMachineCount = 0;
 }
 
-int SpawnMiniGun(int client, int index, int type)
+int SpawnGunEntity(int client, int type, bool smart, int index = -1)
 {
-	float vecOrigin[3], vecAngles[3], vecDirection[3];
 	int gun = -1;
+	int gunType = 0;
 
 	if (g_bL4D2)
 	{
@@ -1023,7 +1218,7 @@ int SpawnMiniGun(int client, int index, int type)
 			if (gun != -1)
 			{
 				SetEntityModel(gun, MODEL_GUN);
-				g_iGunType[index] = 0;
+				gunType = 0;
 			}
 		}
 		else
@@ -1032,7 +1227,7 @@ int SpawnMiniGun(int client, int index, int type)
 			if (gun != -1)
 			{
 				SetEntityModel(gun, MODEL_GUN2);
-				g_iGunType[index] = 1;
+				gunType = 1;
 			}
 		}
 	}
@@ -1042,7 +1237,7 @@ int SpawnMiniGun(int client, int index, int type)
 		if (gun != -1)
 		{
 			SetEntityModel(gun, MODEL_GUN);
-			g_iGunType[index] = 0;
+			gunType = 0;
 		}
 	}
 
@@ -1054,6 +1249,7 @@ int SpawnMiniGun(int client, int index, int type)
 	DispatchKeyValue(gun, "MinPitch", "-30.0");
 	DispatchSpawn(gun);
 
+	float vecOrigin[3], vecAngles[3], vecDirection[3];
 	GetClientAbsOrigin(client, vecOrigin);
 	GetClientEyeAngles(client, vecAngles);
 	GetAngleVectors(vecAngles, vecDirection, NULL_VECTOR, NULL_VECTOR);
@@ -1065,32 +1261,164 @@ int SpawnMiniGun(int client, int index, int type)
 	DispatchKeyValueVector(gun, "Angles", vecAngles);
 	TeleportEntity(gun, vecOrigin, NULL_VECTOR, NULL_VECTOR);
 
-	if (HasEntProp(gun, Prop_Send, "m_iTeamNum"))
-		SetEntProp(gun, Prop_Send, "m_iTeamNum", 2);
+	if (smart && index >= 0)
+	{
+		g_iGunType[index] = gunType;
+		if (HasEntProp(gun, Prop_Send, "m_iTeamNum"))
+			SetEntProp(gun, Prop_Send, "m_iTeamNum", 2);
+	}
 
-	SetColor(gun, 2);
 	return gun;
 }
 
-void SetColor(int gun, int team)
+void ApplySmartGunVisuals(int index, int gun, int team)
 {
-	if (!g_bL4D2 || !HasEntProp(gun, Prop_Send, "m_iGlowType"))
+	if (gun <= MaxClients || !IsValidEntity(gun))
 		return;
 
-	SetEntProp(gun, Prop_Send, "m_iGlowType", 3);
-	SetEntProp(gun, Prop_Send, "m_nGlowRange", 0);
-	SetEntProp(gun, Prop_Send, "m_nGlowRangeMin", 1);
-
-	int red = 0, green = 0, blue = 0;
+	SetEntityRenderMode(gun, RENDER_TRANSCOLOR);
 	if (team == 3)
 	{
-		red = 200;
+		SetEntityRenderColor(gun, 255, 65, 45, 255);
 	}
 	else
 	{
-		green = 100;
+		SetEntityRenderColor(gun, 60, 225, 255, 255);
 	}
-	SetEntProp(gun, Prop_Send, "m_glowColorOverride", red + (green * 256) + (blue * 65536));
+
+	if (g_bL4D2 && HasEntProp(gun, Prop_Send, "m_iGlowType"))
+	{
+		SetEntProp(gun, Prop_Send, "m_iGlowType", 3);
+		SetEntProp(gun, Prop_Send, "m_nGlowRange", 0);
+		SetEntProp(gun, Prop_Send, "m_nGlowRangeMin", 1);
+
+		int red, green, blue;
+		if (team == 3)
+		{
+			red = 255;
+			green = 50;
+			blue = 20;
+		}
+		else
+		{
+			red = 40;
+			green = 220;
+			blue = 255;
+		}
+		SetEntProp(gun, Prop_Send, "m_glowColorOverride", red + (green * 256) + (blue * 65536));
+	}
+
+	AttachGunCoreSprite(index, gun, team);
+}
+
+void AttachGunCoreSprite(int index, int gun, int team)
+{
+	int sprite = EntRefToEntIndex(g_iGunSpriteRef[index]);
+	if (sprite == INVALID_ENT_REFERENCE || !IsValidEntity(sprite))
+	{
+		sprite = CreateEntityByName("env_sprite");
+		if (sprite == -1)
+			return;
+
+		DispatchKeyValue(sprite, "model", SPRITE_CORE);
+		DispatchKeyValue(sprite, "scale", "0.35");
+		DispatchKeyValue(sprite, "rendermode", "9");
+		DispatchKeyValue(sprite, "renderamt", "220");
+		DispatchKeyValue(sprite, "rendercolor", (team == 3) ? "255 60 30" : "50 230 255");
+		DispatchSpawn(sprite);
+
+		SetVariantString("!activator");
+		AcceptEntityInput(sprite, "SetParent", gun, sprite, 0);
+
+		float localOffset[3] = {0.0, 0.0, 42.0};
+		TeleportEntity(sprite, localOffset, NULL_VECTOR, NULL_VECTOR);
+		AcceptEntityInput(sprite, "ShowSprite");
+
+		g_iGunSpriteRef[index] = EntIndexToEntRef(sprite);
+	}
+	else
+	{
+		DispatchKeyValue(sprite, "rendercolor", (team == 3) ? "255 60 30" : "50 230 255");
+	}
+}
+
+void DrawTargetLaser(int index, const float startPos[3], const float endPos[3], int team, float time)
+{
+	if (g_iLaserModel <= 0 || time - g_fGunLastLaserTime[index] < 0.08)
+		return;
+
+	g_fGunLastLaserTime[index] = time;
+	int color[4];
+	if (team == 3)
+	{
+		color[0] = 255;
+		color[1] = 60;
+		color[2] = 30;
+		color[3] = 180;
+	}
+	else
+	{
+		color[0] = 50;
+		color[1] = 230;
+		color[2] = 255;
+		color[3] = 180;
+	}
+
+	TE_SetupBeamPoints(startPos, endPos, g_iLaserModel, 0, 0, 0, 0.12, 1.2, 1.2, 0, 0.0, color, 0);
+	TE_SendToAll();
+}
+
+void DropMiniGunToGround(int gun, const float origin[3], const float angles[3])
+{
+	float dropOrigin[3], startPos[3], downAng[3];
+	CopyVector(origin, dropOrigin);
+	CopyVector(origin, startPos);
+	startPos[2] += 24.0;
+	downAng[0] = 90.0;
+	downAng[1] = 0.0;
+	downAng[2] = 0.0;
+
+	g_iTraceIgnoreGun = gun;
+	g_iTraceIgnoreCarrier = 0;
+	Handle trace = TR_TraceRayFilterEx(startPos, downAng, MASK_SOLID_BRUSHONLY, RayType_Infinite, TraceRayFilterGun);
+	if (TR_DidHit(trace))
+	{
+		float hitPos[3];
+		TR_GetEndPosition(hitPos, trace);
+		if (GetVectorDistance(startPos, hitPos) <= 256.0)
+		{
+			CopyVector(hitPos, dropOrigin);
+		}
+	}
+	delete trace;
+
+	float vecAngles[3];
+	CopyVector(angles, vecAngles);
+	vecAngles[0] = 0.0;
+	vecAngles[2] = 0.0;
+	DispatchKeyValueVector(gun, "Angles", vecAngles);
+	TeleportEntity(gun, dropOrigin, NULL_VECTOR, NULL_VECTOR);
+}
+
+int FindVanillaGunIndex(int gun)
+{
+	if (g_hVanillaGuns == null || gun <= MaxClients)
+		return -1;
+
+	for (int i = g_hVanillaGuns.Length - 1; i >= 0; i--)
+	{
+		int ent = EntRefToEntIndex(g_hVanillaGuns.Get(i));
+		if (ent == INVALID_ENT_REFERENCE || !IsValidEntity(ent))
+		{
+			g_hVanillaGuns.Erase(i);
+			continue;
+		}
+		if (ent == gun)
+		{
+			return i;
+		}
+	}
+	return -1;
 }
 
 void PutMiniGun(int gun, const float origin[3], const float angles[3])
@@ -1142,6 +1470,15 @@ int FindCarryIndex(int client)
 bool IsClientGhost(int client)
 {
 	return (HasEntProp(client, Prop_Send, "m_isGhost") && GetEntProp(client, Prop_Send, "m_isGhost") != 0);
+}
+
+bool IsClientTank(int client)
+{
+	if (!HasEntProp(client, Prop_Send, "m_zombieClass"))
+		return false;
+
+	int zClass = GetEntProp(client, Prop_Send, "m_zombieClass");
+	return g_bL4D2 ? (zClass == 8) : (zClass == 5);
 }
 
 public Action OnPlayerRunCmd(int client, int &buttons, int &impulse, float vel[3], float angles[3], int &weapon)
@@ -1266,29 +1603,32 @@ void StartCarry(int client, int gun)
 	SDKUnhook(gun, SDKHook_OnTakeDamagePost, OnTakeDamagePost);
 
 	g_iGunTeam[index] = clientTeam;
-	SetColor(gun, clientTeam);
+	ApplySmartGunVisuals(index, gun, clientTeam);
 
 	ScanEnemies();
 	g_fScanTime = GetEngineTime();
 
-	if (g_iGunAmmo[index] > 0)
+	if (!IsFakeClient(client))
 	{
-		if (clientTeam == 3 && GetEffectiveAmmoType(index) == 1)
+		if (g_iGunAmmo[index] > 0)
 		{
-			PrintHintText(client, "Machine gun's ammo: %d (Incendiary)", g_iGunAmmo[index]);
+			if (clientTeam == 3 && GetEffectiveAmmoType(index) == 1)
+			{
+				PrintHintText(client, "Machine gun's ammo: %d (Incendiary)", g_iGunAmmo[index]);
+			}
+			else
+			{
+				PrintHintText(client, "Machine gun's ammo: %d", g_iGunAmmo[index]);
+			}
 		}
 		else
 		{
-			PrintHintText(client, "Machine gun's ammo: %d", g_iGunAmmo[index]);
+			PrintHintText(client, "Your machine is out of ammo, please refill");
 		}
-	}
-	else
-	{
-		PrintHintText(client, "Your machine is out of ammo, please refill");
 	}
 }
 
-void StopClientCarry(int client)
+void StopClientCarry(int client, bool droppedByDeath = false)
 {
 	if (client <= 0)
 		return;
@@ -1296,17 +1636,17 @@ void StopClientCarry(int client)
 	int index = FindCarryIndex(client);
 	if (index >= 0)
 	{
-		StopCarry(index);
+		StopCarry(index, droppedByDeath);
 	}
 }
 
-void StopCarry(int index)
+void StopCarry(int index, bool droppedByDeath = false)
 {
 	if (index < 0 || index >= g_iMachineCount || g_iGunCarrier[index] <= 0)
 		return;
 
 	int prevCarrier = g_iGunCarrier[index];
-	int keepTeam = (g_iGunTeam[index] == 3) ? 3 : 2;
+	int keepTeam = droppedByDeath ? 2 : ((g_iGunTeam[index] == 3) ? 3 : 2);
 	int gun = EntRefToEntIndex(g_iGunRef[index]);
 	g_iGunCarrier[index] = 0;
 	g_bWaitUseRelease[index] = false;
@@ -1323,7 +1663,14 @@ void StopCarry(int index)
 	}
 
 	AcceptEntityInput(gun, "ClearParent");
-	PutMiniGun(gun, g_fGunCarrierOrigin[index], g_fGunCarrierAngle[index]);
+	if (droppedByDeath)
+	{
+		DropMiniGunToGround(gun, g_fGunCarrierOrigin[index], g_fGunCarrierAngle[index]);
+	}
+	else
+	{
+		PutMiniGun(gun, g_fGunCarrierOrigin[index], g_fGunCarrierAngle[index]);
+	}
 	if (HasEntProp(gun, Prop_Send, "m_CollisionGroup"))
 		SetEntProp(gun, Prop_Send, "m_CollisionGroup", 0);
 
@@ -1341,16 +1688,19 @@ void StopCarry(int index)
 
 	SDKUnhook(gun, SDKHook_OnTakeDamagePost, OnTakeDamagePost);
 	SDKHook(gun, SDKHook_OnTakeDamagePost, OnTakeDamagePost);
-	SetColor(gun, keepTeam);
+	ApplySmartGunVisuals(index, gun, keepTeam);
 }
 
 void Carrying(int index, float interval)
 {
 	int client = g_iGunCarrier[index];
-	int buttons = GetClientButtons(client);
 	GetClientAbsOrigin(client, g_fGunCarrierOrigin[index]);
 	GetClientEyeAngles(client, g_fGunCarrierAngle[index]);
 
+	if (IsFakeClient(client))
+		return;
+
+	int buttons = GetClientButtons(client);
 	if (g_bWaitUseRelease[index])
 	{
 		if (!(buttons & IN_USE))
@@ -1368,7 +1718,7 @@ void Carrying(int index, float interval)
 		{
 			if (GetEntityFlags(client) & FL_ONGROUND)
 			{
-				StopCarry(index);
+				StopCarry(index, false);
 			}
 		}
 	}
@@ -1464,7 +1814,7 @@ public void OnGameFrame()
 		else if (g_iGunState[i] == State_Carry)
 		{
 			int carrier = g_iGunCarrier[i];
-			if (carrier > 0 && carrier <= MaxClients && IsClientInGame(carrier) && IsPlayerAlive(carrier) && !IsFakeClient(carrier) && !(GetClientTeam(carrier) == 3 && IsClientGhost(carrier)))
+			if (carrier > 0 && carrier <= MaxClients && IsClientInGame(carrier) && IsPlayerAlive(carrier) && !(GetClientTeam(carrier) == 3 && IsClientGhost(carrier)))
 			{
 				Carrying(i, interval);
 				if (i < g_iMachineCount && g_iGunState[i] == State_Carry)
@@ -1474,7 +1824,7 @@ public void OnGameFrame()
 			}
 			else
 			{
-				StopCarry(i);
+				StopCarry(i, true);
 			}
 		}
 	}
@@ -1547,7 +1897,7 @@ public void OnTakeDamagePost(int victim, int attacker, int inflictor, float dama
 		if (attackerIsPlayer)
 			g_iGunUser[index] = attacker;
 		printToAttacker = false;
-		SetColor(gun, g_iGunTeam[index]);
+		ApplySmartGunVisuals(index, gun, g_iGunTeam[index]);
 		ScanEnemies();
 		g_fScanTime = GetEngineTime();
 	}
@@ -1568,7 +1918,7 @@ public void OnTakeDamagePost(int victim, int attacker, int inflictor, float dama
 		if (attackerIsPlayer)
 			g_iGunUser[index] = attacker;
 		printToAttacker = false;
-		SetColor(gun, g_iGunTeam[index]);
+		ApplySmartGunVisuals(index, gun, g_iGunTeam[index]);
 	}
 
 	if (wakeup && g_iGunState[index] == State_Sleep)
@@ -1583,7 +1933,7 @@ public void OnTakeDamagePost(int victim, int attacker, int inflictor, float dama
 		if (attackerIsPlayer)
 			g_iGunUser[index] = attacker;
 		printToAttacker = false;
-		SetColor(gun, g_iGunTeam[index]);
+		ApplySmartGunVisuals(index, gun, g_iGunTeam[index]);
 	}
 	else
 	{
@@ -1613,7 +1963,7 @@ public void OnTakeDamagePost(int victim, int attacker, int inflictor, float dama
 		{
 			PrintHintText(user, "Your machine gun has been damaged");
 		}
-		SetColor(gun, g_iGunTeam[index]);
+		ApplySmartGunVisuals(index, gun, g_iGunTeam[index]);
 	}
 
 	if (printToAttacker && attacker > 0 && attacker <= MaxClients && IsClientInGame(attacker))
@@ -1723,6 +2073,7 @@ void ScanAndShotEnemy(int index, float time, float interval)
 	newGunAngle[2] = 0.0;
 
 	DispatchKeyValueVector(gun, "Angles", newGunAngle);
+	DrawTargetLaser(index, gunPos, hitPos, g_iGunTeam[index], time);
 
 	int overheated = HasEntProp(gun, Prop_Send, "m_overheated") ? GetEntProp(gun, Prop_Send, "m_overheated") : 0;
 	if (overheated == 0 && FloatAbs(diff1) < 40.0)
@@ -1809,6 +2160,15 @@ void ScanAndShotCarried(int index, int carrier, float time, float interval)
 	g_fGunAimAngle[index][1] += turn1;
 	g_fGunAimAngle[index][2] = 0.0;
 
+	float rightVec[3], muzzlePos[3];
+	GetAngleVectors(g_fGunAimAngle[index], NULL_VECTOR, rightVec, NULL_VECTOR);
+	CopyVector(gunPos, muzzlePos);
+	muzzlePos[0] += rightVec[0] * 10.0;
+	muzzlePos[1] += rightVec[1] * 10.0;
+	muzzlePos[2] += rightVec[2] * 10.0;
+
+	DrawTargetLaser(index, muzzlePos, hitPos, g_iGunTeam[index], time);
+
 	int overheated = HasEntProp(gun, Prop_Send, "m_overheated") ? GetEntProp(gun, Prop_Send, "m_overheated") : 0;
 	if (overheated == 0 && FloatAbs(diff1) < 40.0)
 	{
@@ -1816,26 +2176,22 @@ void ScanAndShotCarried(int index, int carrier, float time, float interval)
 		{
 			g_fGunFireTime[index] = time + g_fFireInterval;
 
-			float rightVec[3], muzzlePos[3];
-			GetAngleVectors(g_fGunAimAngle[index], NULL_VECTOR, rightVec, NULL_VECTOR);
-			CopyVector(gunPos, muzzlePos);
-			muzzlePos[0] += rightVec[0] * 10.0;
-			muzzlePos[1] += rightVec[1] * 10.0;
-			muzzlePos[2] += rightVec[2] * 10.0;
-
 			Shot(carrier, index, gun, g_iGunTeam[index], gunPos, muzzlePos, g_fGunAimAngle[index], carrier);
 			g_iGunAmmo[index]--;
 			g_iAmmoIndicator[index]++;
 
-			if (float(g_iAmmoIndicator[index]) >= float(g_iGunAmmoCount) / 20.0)
+			if (!IsFakeClient(carrier))
 			{
-				g_iAmmoIndicator[index] = 0;
-				PrintCenterText(carrier, "Machine gun's ammo: %d ( %d %%)", g_iGunAmmo[index], RoundFloat(float(g_iGunAmmo[index]) * 100.0 / float(g_iGunAmmoCount)));
-			}
+				if (float(g_iAmmoIndicator[index]) >= float(g_iGunAmmoCount) / 20.0)
+				{
+					g_iAmmoIndicator[index] = 0;
+					PrintCenterText(carrier, "Machine gun's ammo: %d ( %d %%)", g_iGunAmmo[index], RoundFloat(float(g_iGunAmmo[index]) * 100.0 / float(g_iGunAmmoCount)));
+				}
 
-			if (g_iGunAmmo[index] == 0)
-			{
-				PrintHintText(carrier, "Your machine is out of ammo, please refill");
+				if (g_iGunAmmo[index] == 0)
+				{
+					PrintHintText(carrier, "Your machine is out of ammo, please refill");
+				}
 			}
 
 			g_fGunFireStopTime[index] = time + g_fFireInterval + 0.15;

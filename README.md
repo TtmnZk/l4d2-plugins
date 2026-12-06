@@ -8,7 +8,7 @@
 
 | 插件目录 | 版本 | 平台支持 | 简介 | 详细文档 |
 | :--- | :---: | :--- | :--- | :--- |
-| `plugins/l4d_machine` | **v1.12** | Linux & Windows (SM 1.12+) | **智能机枪（魔改适配版）**：适配最新 L4D2 SM 1.12+；支持生还者与特感背起（特感背起默认燃烧弹）、叛变索敌、1/3 伤害平衡 | [l4d_machine 说明文档](plugins/l4d_machine/README.md) |
+| `plugins/l4d_machine` | **v1.13** | Linux & Windows (SM 1.12+) | **智能机枪（魔改适配版）**：特感 5% / Tank 20% 背负自瞄机枪掉落（四重涂装/核心/激光外观区别于原版）；`!machine`/`!mg` 无限刷原版机枪 | [l4d_machine 说明文档](plugins/l4d_machine/README.md) |
 | `plugins/l4d2_voice_audio` | **1.0** | Linux 32-bit (`.so`) & Windows 32-bit (`.dll`) | **连麦语音点歌（完整项目源码 + 扩展）**：包含 C++ 扩展源码、`Dockerfile.linux`、构建脚本与 SourceMod 插件，支持网易云 / osu! / Bilibili / 直链，客户端零下载 | [l4d2_voice_audio 说明文档](plugins/l4d2_voice_audio/README.md) |
 
 ---
@@ -22,7 +22,7 @@
 | `l4d2-plugins-all.zip` | 全部插件（含 Linux `.so` + Windows `.dll`） | 双平台通用完整合集 |
 | `l4d2-plugins-linux.zip` | 全部插件（仅含 Linux `.so`） | Linux 专用服务器 |
 | `l4d2-plugins-windows.zip` | 全部插件（仅含 Windows `.dll`） | Windows 专用服 / 本地服 |
-| `l4d_machine-v1.12.zip` | 仅智能机枪插件（`.smx` + `.sp` + `.cfg`） | 单独安装/升级智能机枪 |
+| `l4d_machine-v1.13.zip` | 仅智能机枪插件（`.smx` + `.sp` + `.cfg`） | 单独安装/升级智能机枪 |
 | `l4d2_voice_audio-all.zip` | 仅连麦语音点歌插件（双平台扩展） | 单独安装语音点歌 |
 
 ### 部署后检查
@@ -38,7 +38,7 @@
    ```text
    sm plugins list
    ```
-   确认列表中出现 `Machine`（`1.12`）和 `L4D2 Voice Audio` 即表示安装成功。
+   确认列表中出现 `Machine`（`1.13`）和 `L4D2 Voice Audio` 即表示安装成功。
 
 ---
 
@@ -46,9 +46,10 @@
 
 ### 1. 智能机枪 (`l4d_machine`)
 
-- `!machine` / `sm_machine`：身前随机生成一架机枪（`0`=L4D1 加特林，`1`=L4D2 .50 重机枪）
-- `!removemachine` / `sm_removemachine`：准星对准移除机枪
-- **蹲下 (`Ctrl`) + 右键推**（生还者）/ **蹲下 + `E`**（特感）：背起机枪并开启 **背上自动护航**（特感背起默认燃烧弹）
+- `!machine` / `!mg`（`0`=加特林，`1`=.50 重机枪）：不限数量生成游戏原版机枪
+- `!removemachine` / `!rmg`：准星对准移除机枪（`!smartmg` 为管理员测试生成自瞄机枪）
+- **特感自动掉落**：非 Tank 特感 **5%**、Tank **20%** 概率背负燃烧弹自瞄机枪（Witch 不背）；击杀后贴地掉落亮青色战利品
+- **蹲下 (`Ctrl`) + 右键推**（生还者）/ **蹲下 + `E`**（特感）：背起自瞄机枪并开启 **背上自动护航**
 - **长按 `E` (> 0.5s)**：放下机枪（切换为地面手动机枪，不自动索敌）
 - **对准弹药堆按 `E`**：背着机枪时补满弹药
 
