@@ -18,6 +18,7 @@
 #define PARTICLE_WEAPON_TRACER2  "weapon_tracers_50cal"
 #define PARTICLE_BLOOD           "blood_impact_red_01"
 #define PARTICLE_BLOOD2          "blood_impact_headshot_01"
+#define PARTICLE_LASER_SIGHT     "weapon_laser_sight"
 
 #define SOUND_IMPACT1            "physics/flesh/flesh_impact_bullet1.wav"
 #define SOUND_IMPACT2            "physics/concrete/concrete_impact_bullet1.wav"
@@ -47,6 +48,9 @@ int g_iGunTeam[MAX_MACHINES];
 int g_iGunAmmo[MAX_MACHINES];
 int g_iAmmoIndicator[MAX_MACHINES];
 int g_iGunSpriteRef[MAX_MACHINES];
+int g_iGunLaserRef[MAX_MACHINES];
+int g_iGunLaserTargetRef[MAX_MACHINES];
+bool g_bGunLaserActive[MAX_MACHINES];
 
 int g_iGunCarrier[MAX_MACHINES];
 float g_fGunCarrierOrigin[MAX_MACHINES][3];
@@ -110,7 +114,7 @@ public Plugin myinfo =
 	name = "Machine",
 	author = "Pan Xiaohai (SM 1.12+ adapted)",
 	description = "Intelligent Machine Gun for L4D & L4D2",
-	version = "1.14",
+	version = "1.15",
 	url = "https://forums.alliedmods.net/showthread.php?p=1531345"
 };
 
@@ -224,6 +228,7 @@ public void OnMapStart()
 	{
 		PrecacheParticle(PARTICLE_WEAPON_TRACER2);
 		PrecacheParticle(PARTICLE_BLOOD2);
+		PrecacheParticle(PARTICLE_LASER_SIGHT);
 	}
 	else
 	{
@@ -831,6 +836,19 @@ void ResetAllState(bool removeEntities)
 	{
 		if (removeEntities && i < g_iMachineCount)
 		{
+			int laser = EntRefToEntIndex(g_iGunLaserRef[i]);
+			if (laser != INVALID_ENT_REFERENCE && IsValidEntity(laser))
+			{
+				AcceptEntityInput(laser, "Stop");
+				RemoveEntity(laser);
+			}
+
+			int laserTarget = EntRefToEntIndex(g_iGunLaserTargetRef[i]);
+			if (laserTarget != INVALID_ENT_REFERENCE && IsValidEntity(laserTarget))
+			{
+				RemoveEntity(laserTarget);
+			}
+
 			int sprite = EntRefToEntIndex(g_iGunSpriteRef[i]);
 			if (sprite != INVALID_ENT_REFERENCE && IsValidEntity(sprite))
 			{
@@ -852,6 +870,9 @@ void ResetAllState(bool removeEntities)
 		g_iGunCarrier[i] = 0;
 		g_iGunEnemyRef[i] = INVALID_ENT_REFERENCE;
 		g_iGunSpriteRef[i] = INVALID_ENT_REFERENCE;
+		g_iGunLaserRef[i] = INVALID_ENT_REFERENCE;
+		g_iGunLaserTargetRef[i] = INVALID_ENT_REFERENCE;
+		g_bGunLaserActive[i] = false;
 		g_iGunTeam[i] = 2;
 		g_iGunType[i] = 0;
 		g_iGunAmmo[i] = 0;
@@ -983,6 +1004,9 @@ void CreateMachine(int client, int type = 0)
 	g_iGunScanIndex[index] = 0;
 	g_iGunEnemyRef[index] = INVALID_ENT_REFERENCE;
 	g_iGunSpriteRef[index] = INVALID_ENT_REFERENCE;
+	g_iGunLaserRef[index] = INVALID_ENT_REFERENCE;
+	g_iGunLaserTargetRef[index] = INVALID_ENT_REFERENCE;
+	g_bGunLaserActive[index] = false;
 	g_fGunFireTime[index] = 0.0;
 	g_fGunFireStopTime[index] = 0.0;
 	g_fGunFireTotalTime[index] = 0.0;
@@ -1034,6 +1058,9 @@ void CreateSmartMachineForInfected(int client)
 	g_iGunScanIndex[index] = 0;
 	g_iGunEnemyRef[index] = INVALID_ENT_REFERENCE;
 	g_iGunSpriteRef[index] = INVALID_ENT_REFERENCE;
+	g_iGunLaserRef[index] = INVALID_ENT_REFERENCE;
+	g_iGunLaserTargetRef[index] = INVALID_ENT_REFERENCE;
+	g_bGunLaserActive[index] = false;
 	g_fGunFireTime[index] = 0.0;
 	g_fGunFireStopTime[index] = 0.0;
 	g_fGunFireTotalTime[index] = 0.0;
@@ -1062,6 +1089,22 @@ void RemoveMachine(int index)
 	if (index < 0 || index >= g_iMachineCount)
 		return;
 
+	int laser = EntRefToEntIndex(g_iGunLaserRef[index]);
+	if (laser != INVALID_ENT_REFERENCE && IsValidEntity(laser))
+	{
+		AcceptEntityInput(laser, "Stop");
+		RemoveEntity(laser);
+	}
+	g_iGunLaserRef[index] = INVALID_ENT_REFERENCE;
+
+	int laserTarget = EntRefToEntIndex(g_iGunLaserTargetRef[index]);
+	if (laserTarget != INVALID_ENT_REFERENCE && IsValidEntity(laserTarget))
+	{
+		RemoveEntity(laserTarget);
+	}
+	g_iGunLaserTargetRef[index] = INVALID_ENT_REFERENCE;
+	g_bGunLaserActive[index] = false;
+
 	int sprite = EntRefToEntIndex(g_iGunSpriteRef[index]);
 	if (sprite != INVALID_ENT_REFERENCE && IsValidEntity(sprite))
 	{
@@ -1085,6 +1128,9 @@ void RemoveMachine(int index)
 		g_iGunScanIndex[index] = g_iGunScanIndex[last];
 		g_iGunEnemyRef[index] = g_iGunEnemyRef[last];
 		g_iGunSpriteRef[index] = g_iGunSpriteRef[last];
+		g_iGunLaserRef[index] = g_iGunLaserRef[last];
+		g_iGunLaserTargetRef[index] = g_iGunLaserTargetRef[last];
+		g_bGunLaserActive[index] = g_bGunLaserActive[last];
 		g_fGunFireTime[index] = g_fGunFireTime[last];
 		g_fGunFireStopTime[index] = g_fGunFireStopTime[last];
 		g_fGunFireTotalTime[index] = g_fGunFireTotalTime[last];
@@ -1113,6 +1159,9 @@ void RemoveMachine(int index)
 	g_iGunCarrier[last] = 0;
 	g_iGunEnemyRef[last] = INVALID_ENT_REFERENCE;
 	g_iGunSpriteRef[last] = INVALID_ENT_REFERENCE;
+	g_iGunLaserRef[last] = INVALID_ENT_REFERENCE;
+	g_iGunLaserTargetRef[last] = INVALID_ENT_REFERENCE;
+	g_bGunLaserActive[last] = false;
 	g_fGunLastLaserTime[last] = 0.0;
 	g_bWaitUseRelease[last] = false;
 	g_fGunDamageRemainder[last] = 0.0;
@@ -1205,24 +1254,34 @@ void ApplySmartGunVisuals(int index, int gun, int team)
 
 	if (g_bL4D2 && HasEntProp(gun, Prop_Send, "m_iGlowType"))
 	{
-		SetEntProp(gun, Prop_Send, "m_iGlowType", 3);
-		SetEntProp(gun, Prop_Send, "m_nGlowRange", 0);
-		SetEntProp(gun, Prop_Send, "m_nGlowRangeMin", 1);
-
-		int red, green, blue;
-		if (team == 3)
+		if (g_iGunState[index] == State_Carry)
 		{
-			red = 255;
-			green = 50;
-			blue = 20;
+			SetEntProp(gun, Prop_Send, "m_iGlowType", 0);
+			SetEntProp(gun, Prop_Send, "m_nGlowRange", 0);
+			SetEntProp(gun, Prop_Send, "m_nGlowRangeMin", 0);
+			SetEntProp(gun, Prop_Send, "m_glowColorOverride", 0);
 		}
 		else
 		{
-			red = 40;
-			green = 220;
-			blue = 255;
+			SetEntProp(gun, Prop_Send, "m_iGlowType", 3);
+			SetEntProp(gun, Prop_Send, "m_nGlowRange", 0);
+			SetEntProp(gun, Prop_Send, "m_nGlowRangeMin", 1);
+
+			int red, green, blue;
+			if (team == 3)
+			{
+				red = 255;
+				green = 50;
+				blue = 20;
+			}
+			else
+			{
+				red = 40;
+				green = 220;
+				blue = 255;
+			}
+			SetEntProp(gun, Prop_Send, "m_glowColorOverride", red + (green * 256) + (blue * 65536));
 		}
-		SetEntProp(gun, Prop_Send, "m_glowColorOverride", red + (green * 256) + (blue * 65536));
 	}
 
 	AttachGunCoreSprite(index, gun, team);
@@ -1259,30 +1318,95 @@ void AttachGunCoreSprite(int index, int gun, int team)
 	}
 }
 
-void DrawTargetLaser(int index, const float startPos[3], const float endPos[3], int team, float time)
+void StopGunLaser(int index)
 {
-	if (g_iLaserModel <= 0 || time - g_fGunLastLaserTime[index] < 0.08)
+	if (index < 0 || index >= MAX_MACHINES)
 		return;
 
-	g_fGunLastLaserTime[index] = time;
-	int color[4];
-	if (team == 3)
+	if (g_bGunLaserActive[index])
 	{
-		color[0] = 255;
-		color[1] = 60;
-		color[2] = 30;
-		color[3] = 180;
+		g_bGunLaserActive[index] = false;
+		int laser = EntRefToEntIndex(g_iGunLaserRef[index]);
+		if (laser != INVALID_ENT_REFERENCE && IsValidEntity(laser))
+		{
+			AcceptEntityInput(laser, "Stop");
+		}
+	}
+}
+
+void UpdateGunLaser(int index, const float startPos[3], const float endPos[3], float time)
+{
+	if (!g_bL4D2)
+	{
+		if (g_iLaserModel <= 0 || time - g_fGunLastLaserTime[index] < 0.08)
+			return;
+
+		g_fGunLastLaserTime[index] = time;
+		int color[4] = {255, 30, 30, 75};
+		TE_SetupBeamPoints(startPos, endPos, g_iLaserModel, 0, 0, 0, 0.12, 0.4, 0.4, 0, 0.0, color, 0);
+		TE_SendToAll();
+		return;
+	}
+
+	int target = EntRefToEntIndex(g_iGunLaserTargetRef[index]);
+	int laser = EntRefToEntIndex(g_iGunLaserRef[index]);
+
+	if (target == INVALID_ENT_REFERENCE || !IsValidEntity(target)
+		|| laser == INVALID_ENT_REFERENCE || !IsValidEntity(laser))
+	{
+		if (laser != INVALID_ENT_REFERENCE && IsValidEntity(laser))
+		{
+			AcceptEntityInput(laser, "Stop");
+			RemoveEntity(laser);
+		}
+		if (target != INVALID_ENT_REFERENCE && IsValidEntity(target))
+		{
+			RemoveEntity(target);
+		}
+
+		g_iGunLaserRef[index] = INVALID_ENT_REFERENCE;
+		g_iGunLaserTargetRef[index] = INVALID_ENT_REFERENCE;
+		g_bGunLaserActive[index] = false;
+
+		target = CreateEntityByName("info_particle_target");
+		if (target == -1)
+			return;
+
+		char targetName[32];
+		FormatEx(targetName, sizeof(targetName), "l4d_mg_laser_t%d", target);
+		DispatchKeyValue(target, "targetname", targetName);
+		DispatchSpawn(target);
+		ActivateEntity(target);
+		TeleportEntity(target, endPos, NULL_VECTOR, NULL_VECTOR);
+
+		laser = CreateEntityByName("info_particle_system");
+		if (laser == -1)
+		{
+			RemoveEntity(target);
+			return;
+		}
+
+		DispatchKeyValue(laser, "effect_name", PARTICLE_LASER_SIGHT);
+		DispatchKeyValue(laser, "cpoint1", targetName);
+		DispatchKeyValue(laser, "start_active", "0");
+		DispatchSpawn(laser);
+		ActivateEntity(laser);
+		TeleportEntity(laser, startPos, NULL_VECTOR, NULL_VECTOR);
+
+		g_iGunLaserTargetRef[index] = EntIndexToEntRef(target);
+		g_iGunLaserRef[index] = EntIndexToEntRef(laser);
 	}
 	else
 	{
-		color[0] = 50;
-		color[1] = 230;
-		color[2] = 255;
-		color[3] = 180;
+		TeleportEntity(target, endPos, NULL_VECTOR, NULL_VECTOR);
+		TeleportEntity(laser, startPos, NULL_VECTOR, NULL_VECTOR);
 	}
 
-	TE_SetupBeamPoints(startPos, endPos, g_iLaserModel, 0, 0, 0, 0.12, 1.2, 1.2, 0, 0.0, color, 0);
-	TE_SendToAll();
+	if (!g_bGunLaserActive[index])
+	{
+		AcceptEntityInput(laser, "Start");
+		g_bGunLaserActive[index] = true;
+	}
 }
 
 void DropMiniGunToGround(int gun, const float origin[3], const float angles[3])
@@ -1515,6 +1639,7 @@ void StartCarry(int client, int gun)
 	g_fGunFireTotalTime[index] = 0.0;
 	g_fGunFireStopTime[index] = 0.0;
 	g_fGunDamageRemainder[index] = 0.0;
+	StopGunLaser(index);
 	GetClientEyeAngles(client, g_fGunAimAngle[index]);
 	g_fGunAimAngle[index][0] = NormalizeAngle(g_fGunAimAngle[index][0]);
 	if (g_fGunAimAngle[index][0] > 80.0) g_fGunAimAngle[index][0] = 80.0;
@@ -1603,6 +1728,7 @@ void StopCarry(int index, bool droppedByDeath = false)
 	g_fGunFireTotalTime[index] = 0.0;
 	g_fGunFireStopTime[index] = 0.0;
 	g_fGunDamageRemainder[index] = 0.0;
+	StopGunLaser(index);
 	g_iGunTeam[index] = keepTeam;
 
 	if (HasEntProp(gun, Prop_Send, "m_firing") && GetEntProp(gun, Prop_Send, "m_firing") != 0)
@@ -1835,6 +1961,7 @@ public void OnTakeDamagePost(int victim, int attacker, int inflictor, float dama
 		g_fGunDamageRemainder[index] = 0.0;
 		g_iGunTeam[index] = 2;
 		g_fGunHealth[index] = g_cvHealth.FloatValue;
+		StopGunLaser(index);
 		if (HasEntProp(gun, Prop_Send, "m_firing") && GetEntProp(gun, Prop_Send, "m_firing") != 0)
 			SetEntProp(gun, Prop_Send, "m_firing", 0);
 		if (attackerIsPlayer)
@@ -1872,6 +1999,7 @@ public void OnTakeDamagePost(int victim, int attacker, int inflictor, float dama
 	{
 		g_fGunHealth[index] = 0.0;
 		g_iGunState[index] = State_Sleep;
+		StopGunLaser(index);
 
 		float gunAngle[3];
 		GetEntPropVector(gun, Prop_Send, "m_angRotation", gunAngle);
@@ -1925,6 +2053,7 @@ void ScanAndShotEnemy(int index, float time, float interval)
 
 	if (g_iGunState[index] == State_Sleep)
 	{
+		StopGunLaser(index);
 		if (HasEntProp(gun, Prop_Send, "m_firing") && GetEntProp(gun, Prop_Send, "m_firing") != 0)
 			SetEntProp(gun, Prop_Send, "m_firing", 0);
 		return;
@@ -1937,6 +2066,7 @@ void ScanAndShotEnemy(int index, float time, float interval)
 	if (g_fGunLastCarryTime[index] + g_fSleepTime < time)
 	{
 		g_iGunState[index] = State_Sleep;
+		StopGunLaser(index);
 		gunAngle[0] = -45.0;
 		DispatchKeyValueVector(gun, "Angles", gunAngle);
 		if (HasEntProp(gun, Prop_Send, "m_firing"))
@@ -1995,7 +2125,10 @@ void ScanAndShotEnemy(int index, float time, float interval)
 	newGunAngle[2] = 0.0;
 
 	DispatchKeyValueVector(gun, "Angles", newGunAngle);
-	DrawTargetLaser(index, gunPos, hitPos, g_iGunTeam[index], time);
+	if (time < g_fGunFireStopTime[index])
+	{
+		UpdateGunLaser(index, gunPos, hitPos, time);
+	}
 
 	int overheated = HasEntProp(gun, Prop_Send, "m_overheated") ? GetEntProp(gun, Prop_Send, "m_overheated") : 0;
 	if (overheated == 0 && FloatAbs(diff0) < 25.0 && FloatAbs(diff1) < 25.0)
@@ -2089,7 +2222,10 @@ void ScanAndShotCarried(int index, int carrier, float time, float interval)
 	muzzlePos[1] += rightVec[1] * 10.0;
 	muzzlePos[2] += rightVec[2] * 10.0;
 
-	DrawTargetLaser(index, muzzlePos, hitPos, g_iGunTeam[index], time);
+	if (time < g_fGunFireStopTime[index])
+	{
+		UpdateGunLaser(index, muzzlePos, hitPos, time);
+	}
 
 	int overheated = HasEntProp(gun, Prop_Send, "m_overheated") ? GetEntProp(gun, Prop_Send, "m_overheated") : 0;
 	if (overheated == 0 && FloatAbs(diff0) < 25.0 && FloatAbs(diff1) < 25.0)
@@ -2192,6 +2328,10 @@ int FindVisibleEnemy(int index, int gun, const float gunPos[3], float hitPos[3],
 void UpdateGunFiringAndHeat(int index, int gun, float time, float interval)
 {
 	bool wantFiring = (time < g_fGunFireStopTime[index]);
+	if (!wantFiring)
+	{
+		StopGunLaser(index);
+	}
 	if (HasEntProp(gun, Prop_Send, "m_firing"))
 	{
 		int curFiring = GetEntProp(gun, Prop_Send, "m_firing");
@@ -2319,6 +2459,7 @@ void Shot(int client, int index, int gun, int team, const float tracePos[3], con
 	{
 		float hitPos[3];
 		TR_GetEndPosition(hitPos, trace);
+		UpdateGunLaser(index, muzzlePos, hitPos, GetEngineTime());
 		int enemy = TR_GetEntityIndex(trace);
 
 		bool blood = false;
