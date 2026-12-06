@@ -115,7 +115,7 @@ public Plugin myinfo =
 	name = "Machine",
 	author = "Pan Xiaohai (SM 1.12+ adapted)",
 	description = "Intelligent Machine Gun for L4D & L4D2",
-	version = "1.19",
+	version = "1.20",
 	url = "https://forums.alliedmods.net/showthread.php?p=1531345"
 };
 
@@ -507,7 +507,7 @@ public Action Cmd_DebugMode(int client, int args)
 {
 	g_bDebugMode = !g_bDebugMode;
 	g_fLastDebugPrint = 0.0;
-	ReplyToCommand(client, "[l4d_machine v1.19] Debug: %s (guns=%d, enable=%d, mode=%d, scale=%.3f, dmgInf=%.1f, dmgSurv=%.1f)",
+	ReplyToCommand(client, "[l4d_machine v1.20] Debug: %s (guns=%d, enable=%d, mode=%d, scale=%.3f, dmgInf=%.1f, dmgSurv=%.1f)",
 		g_bDebugMode ? "ON" : "OFF", g_iMachineCount, g_cvEnable.IntValue, g_cvDamageMode.IntValue,
 		g_cvAutoDamageScale.FloatValue, g_cvDmgInfected.FloatValue, g_cvDmgSurvivor.FloatValue);
 
@@ -743,17 +743,34 @@ void ShowTrack(const float pos[3], const float endpos[3])
 	CreateTimer(0.06, Timer_DeleteParticle, EntIndexToEntRef(particle), TIMER_FLAG_NO_MAPCHANGE);
 }
 
+float GetSafePositiveFloatConVar(ConVar cv, float fallback)
+{
+	float val = cv.FloatValue;
+	if (val > 0.0)
+		return val;
+
+	char str[32];
+	cv.GetString(str, sizeof(str));
+	TrimString(str);
+	if (str[0] == '0' || str[0] == '.')
+		return 0.0;
+
+	// Corrupted/non-numeric value (e.g. ")" from split cfg comment) -> auto-heal to fallback
+	cv.SetFloat(fallback);
+	return fallback;
+}
+
 float GetAutoFireDamage(int index, int team)
 {
-	float scale = g_cvAutoDamageScale.FloatValue;
-	if (scale < 0.0)
-		scale = 0.0;
+	float scale = GetSafePositiveFloatConVar(g_cvAutoDamageScale, 0.3333);
+	if (scale <= 0.0)
+		return 0.0;
 
 	if (team == 2)
 	{
 		if (g_cvDamageMode.IntValue == 1)
 		{
-			return g_cvDmgInfected.FloatValue * scale;
+			return GetSafePositiveFloatConVar(g_cvDmgInfected, 15.0) * scale;
 		}
 
 		float playerDps;
@@ -775,7 +792,7 @@ float GetAutoFireDamage(int index, int team)
 		return playerDps * g_fFireInterval * scale;
 	}
 
-	return g_cvDmgSurvivor.FloatValue * scale;
+	return GetSafePositiveFloatConVar(g_cvDmgSurvivor, 2.0) * scale;
 }
 
 void ApplyPointHurtFallback(int victim, int hurtAttacker, int applyDamage, int ammoType)
@@ -2559,6 +2576,8 @@ bool IsValidEnemy(int enemy, int team)
 		{
 			if (HasEntProp(enemy, Prop_Data, "m_iHealth") && GetEntProp(enemy, Prop_Data, "m_iHealth") <= 0)
 				return false;
+			if (HasEntProp(enemy, Prop_Data, "m_lifeState") && GetEntProp(enemy, Prop_Data, "m_lifeState") != 0)
+				return false;
 
 			if (g_bL4D2 && HasEntProp(enemy, Prop_Send, "m_bIsBurning") && GetEntProp(enemy, Prop_Send, "m_bIsBurning") == 1)
 				return false;
@@ -2568,6 +2587,8 @@ bool IsValidEnemy(int enemy, int team)
 		if (StrEqual(classname, "witch", true))
 		{
 			if (HasEntProp(enemy, Prop_Data, "m_iHealth") && GetEntProp(enemy, Prop_Data, "m_iHealth") <= 0)
+				return false;
+			if (HasEntProp(enemy, Prop_Data, "m_lifeState") && GetEntProp(enemy, Prop_Data, "m_lifeState") != 0)
 				return false;
 
 			return true;

@@ -1,10 +1,10 @@
-# Intelligent Machine Gun (`l4d_machine`) v1.19 使用说明
+# Intelligent Machine Gun (`l4d_machine`) v1.20 使用说明
 
 基于 Pan Xiaohai 原版（v1.07）适配至 **Left 4 Dead 2 / Left 4 Dead** 最新 **SourceMod 1.12 / 1.13** 环境的智能机枪插件。
 
 ---
 
-## 一、版本特性（v1.19）
+## 一、版本特性（v1.20）
 
 - **全新 SourcePawn 语法与 SM 1.12+ 兼容**：移除旧版废弃 API，修复实体双重释放崩溃、目标名覆盖、越界访问及断线状态残留等隐患。
 - **原版机枪与自瞄机枪彻底分离**：
@@ -42,7 +42,7 @@ sm plugins reload l4d_machine
 sm plugins list
 ```
 
-看到 `Machine`（版本 `1.19`）即表示已成功运行。
+看到 `Machine`（版本 `1.20`）即表示已成功运行。
 
 ---
 
