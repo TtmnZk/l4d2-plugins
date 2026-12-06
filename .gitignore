@@ -1,5 +1,17 @@
 dist/
+build/
+deps/
+out/
+.vs/
 __pycache__/
 *.pyc
+*.pdb
+*.exp
+*.lib
 .DS_Store
 Thumbs.db
+plugins/l4d2_voice_audio/dist/
+plugins/l4d2_voice_audio/build/
+plugins/l4d2_voice_audio/deps/
+plugins/l4d2_voice_audio/extension/third_party/*.h
+plugins/l4d2_voice_audio/extension/third_party/*.c

@@ -12,6 +12,7 @@ DIST_DIR = ROOT_DIR / "dist"
 
 MACHINE_DIR = PLUGINS_DIR / "l4d_machine"
 VOICE_DIR = PLUGINS_DIR / "l4d2_voice_audio"
+VOICE_ADDONS = VOICE_DIR / "sourcemod" / "addons"
 
 
 def add_tree(zf: zipfile.ZipFile, src_dir: Path, prefix: str = "", exclude_suffixes: tuple[str, ...] = ()) -> None:
@@ -37,17 +38,25 @@ def build_bundle_zip(filename: str, exclude_suffixes: tuple[str, ...] = ()) -> P
     with zipfile.ZipFile(out_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
         add_tree(zf, MACHINE_DIR / "addons", "addons", exclude_suffixes)
         add_tree(zf, MACHINE_DIR / "cfg", "cfg", exclude_suffixes)
-        add_tree(zf, VOICE_DIR / "addons", "addons", exclude_suffixes)
+        add_tree(zf, VOICE_ADDONS, "addons", exclude_suffixes)
         add_file(zf, ROOT_DIR / "README.md", "README.md")
         add_file(zf, MACHINE_DIR / "README.md", "docs/l4d_machine-README.md")
         add_file(zf, VOICE_DIR / "README.md", "docs/l4d2_voice_audio-README.md")
     return out_path
 
 
-def build_single_plugin_zip(plugin_dir: Path, filename: str) -> Path:
+def build_machine_zip(filename: str) -> Path:
     out_path = DIST_DIR / filename
     with zipfile.ZipFile(out_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
-        add_tree(zf, plugin_dir)
+        add_tree(zf, MACHINE_DIR)
+    return out_path
+
+
+def build_voice_zip(filename: str) -> Path:
+    out_path = DIST_DIR / filename
+    with zipfile.ZipFile(out_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+        add_tree(zf, VOICE_ADDONS, "addons")
+        add_file(zf, VOICE_DIR / "README.md", "README.md")
     return out_path
 
 
@@ -57,8 +66,8 @@ def main() -> None:
         build_bundle_zip("l4d2-plugins-all.zip"),
         build_bundle_zip("l4d2-plugins-linux.zip", exclude_suffixes=(".dll",)),
         build_bundle_zip("l4d2-plugins-windows.zip", exclude_suffixes=(".so",)),
-        build_single_plugin_zip(MACHINE_DIR, "l4d_machine-v1.11.zip"),
-        build_single_plugin_zip(VOICE_DIR, "l4d2_voice_audio-all.zip"),
+        build_machine_zip("l4d_machine-v1.11.zip"),
+        build_voice_zip("l4d2_voice_audio-all.zip"),
     ]
     for p in outputs:
         print(f"Created {p} ({p.stat().st_size} bytes)")

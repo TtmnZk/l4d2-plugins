@@ -1,0 +1,24 @@
+FROM ubuntu:20.04
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN dpkg --add-architecture i386 && \
+    apt-get update && \
+    apt-get install -y --no-install-recommends \
+        ca-certificates \
+        cmake \
+        curl \
+        g++-multilib \
+        gcc-multilib \
+        git \
+        libcurl4-openssl-dev:i386 \
+        make \
+        python3 && \
+    rm -rf /var/lib/apt/lists/*
+
+WORKDIR /work
+COPY . /work
+
+RUN chmod +x /work/scripts/build_linux.sh && /work/scripts/build_linux.sh
+
+CMD ["bash", "-c", "cp -v /work/dist/*.zip /output/ 2>/dev/null || ls -la /work/dist"]

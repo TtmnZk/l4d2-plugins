@@ -1,15 +1,15 @@
 # L4D2 SourceMod 插件合集 (`l4d2-plugins`)
 
-收录自用与适配优化的 **Left 4 Dead 2** SourceMod 服务端插件（均已在 **SourceMod 1.12+** 环境下验证编译，解压即可部署）。
+收录自用与适配优化的 **Left 4 Dead 2** SourceMod 服务端插件源码、双平台 C++ 扩展、编译工作流与可直接解压部署的成品包。
 
 ---
 
 ## 收录插件一览
 
-| 插件目录 | 版本 | 平台支持 | 简介 | 详细文档 / 独立仓库 |
+| 插件目录 | 版本 | 平台支持 | 简介 | 详细文档 |
 | :--- | :---: | :--- | :--- | :--- |
 | `plugins/l4d_machine` | **v1.11** | Linux & Windows (SM 1.12+) | **智能机枪（魔改适配版）**：适配最新 L4D2 SM 1.12+；修复旧版顿挫、崩溃与内存隐患；仅在**背上**或**叛变**时自动索敌，自动伤害为玩家操控 **1/3** | [l4d_machine 说明文档](plugins/l4d_machine/README.md) |
-| `plugins/l4d2_voice_audio` | **1.0** | Linux 32-bit (`.so`) & Windows 32-bit (`.dll`) | **连麦语音点歌**：通过 L4D2 内置语音通道实时播放 **网易云音乐**、**osu! 试听**、**Bilibili 视频音频** 与 **MP3/OGG/M4A 直链**，客户端零下载 | [l4d2_voice_audio 说明文档](plugins/l4d2_voice_audio/README.md) · [C++ 源码仓库](https://github.com/TtmnZk/l4d2-voice-audio) |
+| `plugins/l4d2_voice_audio` | **1.0** | Linux 32-bit (`.so`) & Windows 32-bit (`.dll`) | **连麦语音点歌（完整项目源码 + 扩展）**：包含 C++ 扩展源码、`Dockerfile.linux`、构建脚本与 SourceMod 插件，支持网易云 / osu! / Bilibili / 直链，客户端零下载 | [l4d2_voice_audio 说明文档](plugins/l4d2_voice_audio/README.md) |
 
 ---
 
@@ -62,12 +62,14 @@
 
 ---
 
-## 本地重新打包
+## 本地编译与打包
 
-如需修改配置或补充插件后重新生成全部压缩包，可在仓库根目录执行：
-
-```bash
-python scripts/package.py
-```
-
-生成的压缩包会输出到 `dist/` 目录中。
+- **GitHub Actions 云编译**：推送代码后 `.github/workflows/build-release.yml` 会自动编译 Linux `.so`、Windows `.dll` 与全部 `.smx`，并打包成 Release 压缩包。
+- **仅重新打包现有插件与配置**：
+  ```bash
+  python scripts/package.py
+  ```
+  生成的压缩包会输出到 `dist/` 目录中。
+- **单独重新编译 `l4d2_voice_audio` 扩展**：
+  - Linux (Docker)：在 `plugins/l4d2_voice_audio/` 下执行 `docker build -f Dockerfile.linux -t l4d2-voice-audio-builder .`
+  - Windows (MSVC Win32)：执行 `.\plugins\l4d2_voice_audio\scripts\build_windows.ps1`

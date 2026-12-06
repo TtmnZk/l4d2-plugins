@@ -1,0 +1,96 @@
+name: Build & Package L4D2 Plugins Collection
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build-linux:
+    runs-on: ubuntu-22.04
+    container:
+      image: ubuntu:20.04
+    steps:
+      - name: Install 32-bit build toolchain
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          dpkg --add-architecture i386
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            ca-certificates cmake curl g++-multilib gcc-multilib \
+            git libcurl4-openssl-dev:i386 make python3
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build l4d2_voice_audio (Linux .so & .smx)
+        run: |
+          chmod +x plugins/l4d2_voice_audio/scripts/build_linux.sh
+          ./plugins/l4d2_voice_audio/scripts/build_linux.sh
+
+      - name: Compile l4d_machine.sp with SourceMod 1.12
+        run: |
+          SM_ARCHIVE="$(curl -fsSL https://sm.alliedmods.net/smdrop/1.12/sourcemod-latest-linux)"
+          mkdir -p /tmp/sm112
+          curl -fsSL "https://sm.alliedmods.net/smdrop/1.12/${SM_ARCHIVE}" -o "/tmp/${SM_ARCHIVE}"
+          tar -xzf "/tmp/${SM_ARCHIVE}" -C /tmp/sm112
+          /tmp/sm112/addons/sourcemod/scripting/spcomp64 \
+            plugins/l4d_machine/addons/sourcemod/scripting/l4d_machine.sp \
+            -i /tmp/sm112/addons/sourcemod/scripting/include \
+            -o plugins/l4d_machine/addons/sourcemod/plugins/l4d_machine.smx
+
+      - name: Upload Linux binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-binaries
+          path: |
+            plugins/l4d2_voice_audio/sourcemod/addons/sourcemod/extensions/voice_audio.ext.2.l4d2.so
+            plugins/l4d2_voice_audio/sourcemod/addons/sourcemod/plugins/l4d2_voice_audio.smx
+            plugins/l4d_machine/addons/sourcemod/plugins/l4d_machine.smx
+
+  build-windows:
+    runs-on: windows-2022
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build l4d2_voice_audio (Windows .dll & .smx)
+        shell: pwsh
+        run: ./plugins/l4d2_voice_audio/scripts/build_windows.ps1
+
+      - name: Upload Windows binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-binaries
+          path: |
+            plugins/l4d2_voice_audio/sourcemod/addons/sourcemod/extensions/voice_audio.ext.2.l4d2.dll
+
+  package:
+    needs: [ build-linux, build-windows ]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download Linux binaries
+        uses: actions/download-artifact@v4
+        with:
+          name: linux-binaries
+          path: .
+
+      - name: Download Windows binaries
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-binaries
+          path: .
+
+      - name: Package all release archives
+        run: python3 scripts/package.py
+
+      - name: Upload release zip packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: l4d2-plugins-release
+          path: dist/*.zip
