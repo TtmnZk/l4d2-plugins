@@ -1,0 +1,227 @@
+"Phrases"
+{
+	"Join_Voice_Tip"
+	{
+		"en"		"{G}[Music]{D} Type {L}!radiohelp{D} for commands, or {L}!nomusic{D} to mute (needs voice_scale > 0)."
+		"zho"		"{G}[點歌]{D} 輸入 {L}!radiohelp{D} 查看點歌指令，{L}!nomusic{D} 可屏蔽音樂（需開啟語音音量）。"
+		"chi"		"{G}[点歌]{D} 输入 {L}!radiohelp{D} 查看点歌指令，{L}!nomusic{D} 可屏蔽音乐（需开启语音音量）。"
+	}
+	"Plugin_Disabled"
+	{
+		"en"		"{G}[Music]{D} Music player is currently disabled."
+		"zho"		"{G}[點歌]{D} 點歌功能目前已關閉。"
+		"chi"		"{G}[点歌]{D} 点歌功能当前已关闭。"
+	}
+	"Extension_Not_Loaded"
+	{
+		"en"		"{G}[Music]{D} Error: voice_audio.ext is not loaded."
+		"zho"		"{G}[點歌]{D} 錯誤：擴展 voice_audio.ext 未載入。"
+		"chi"		"{G}[点歌]{D} 错误：扩展 voice_audio.ext 未加载。"
+	}
+	"Usage_Osu"
+	{
+		"en"		"{G}[Music]{D} Usage: {L}!osu <ID / URL / roll [tag]>"
+		"zho"		"{G}[點歌]{D} 用法：{L}!osu <譜面ID / 連結 / roll [標籤]>"
+		"chi"		"{G}[点歌]{D} 用法：{L}!osu <谱面ID / 链接 / roll [标签]>"
+	}
+	"Invalid_Osu_Input"
+	{
+		"en"		"{G}[Music]{D} Invalid osu! ID. Example: {L}!osu 1884459 {D}or {L}!osu roll anime"
+		"zho"		"{G}[點歌]{D} 無效的 osu! ID，範例：{L}!osu 1884459 {D}或 {L}!osu roll anime"
+		"chi"		"{G}[点歌]{D} 无效的 osu! ID，示例：{L}!osu 1884459 {D}或 {L}!osu roll anime"
+	}
+	"Usage_Netease"
+	{
+		"en"		"{G}[Music]{D} Usage: {L}!wy <ID / URL / roll [tag]>"
+		"zho"		"{G}[點歌]{D} 用法：{L}!wy <歌曲ID / 連結 / roll [標籤]>"
+		"chi"		"{G}[点歌]{D} 用法：{L}!wy <歌曲ID / 链接 / roll [标签]>"
+	}
+	"Invalid_Netease_Input"
+	{
+		"en"		"{G}[Music]{D} Invalid NetEase ID. Example: {L}!wy 186016 {D}or {L}!wy roll asmr"
+		"zho"		"{G}[點歌]{D} 無效的網易雲 ID，範例：{L}!wy 186016 {D}或 {L}!wy roll asmr"
+		"chi"		"{G}[点歌]{D} 无效的网易云 ID，示例：{L}!wy 186016 {D}或 {L}!wy roll asmr"
+	}
+	"Usage_Bili"
+	{
+		"en"		"{G}[Music]{D} Usage: {L}!bili <BV/URL/roll [tag]> [page]"
+		"zho"		"{G}[點歌]{D} 用法：{L}!bili <BV號/連結/roll [標籤]> [分P]"
+		"chi"		"{G}[点歌]{D} 用法：{L}!bili <BV号/链接/roll [标签]> [分P]"
+	}
+	"Invalid_Bili_Input"
+	{
+		"en"		"{G}[Music]{D} Invalid Bilibili video. Example: {L}!bili BV1GJ411x7h7 {D}or {L}!bili roll"
+		"zho"		"{G}[點歌]{D} 無法識別 B站影片，範例：{L}!bili BV1GJ411x7h7 {D}或 {L}!bili roll"
+		"chi"		"{G}[点歌]{D} 无法识别 B站视频，示例：{L}!bili BV1GJ411x7h7 {D}或 {L}!bili roll"
+	}
+	"Usage_Roll"
+	{
+		"en"		"{G}[Music]{D} Usage: {L}!roll [osu|wy|bili] [tag]{D} (e.g. !roll anime)"
+		"zho"		"{G}[點歌]{D} 用法：{L}!roll [osu|wy|bili] [標籤]{D}（如 !roll anime，留空則隨機）"
+		"chi"		"{G}[点歌]{D} 用法：{L}!roll [osu|wy|bili] [标签]{D}（如 !roll anime，不填则随机）"
+	}
+	"No_Permission_Direct"
+	{
+		"en"		"{G}[Music]{D} No permission to use {L}!play{D}."
+		"zho"		"{G}[點歌]{D} 你沒有權限使用 {L}!play{D}。"
+		"chi"		"{G}[点歌]{D} 你没有权限使用 {L}!play{D}。"
+	}
+	"Usage_Play"
+	{
+		"en"		"{G}[Music]{D} Usage: {L}!play <http/https audio URL>"
+		"zho"		"{G}[點歌]{D} 用法：{L}!play <http/https 音訊直鏈>"
+		"chi"		"{G}[点歌]{D} 用法：{L}!play <http/https 音频直链>"
+	}
+	"Invalid_Url"
+	{
+		"en"		"{G}[Music]{D} URL must start with http:// or https://"
+		"zho"		"{G}[點歌]{D} 連結必須以 http:// 或 https:// 開頭。"
+		"chi"		"{G}[点歌]{D} 链接必须以 http:// 或 https:// 开头。"
+	}
+	"Cooldown_Wait"
+	{
+		"#format"	"{1:d}"
+		"en"		"{G}[Music]{D} Please wait {L}{1}s{D} before requesting again."
+		"zho"		"{G}[點歌]{D} 冷卻中，請等 {L}{1}秒{D} 再點。"
+		"chi"		"{G}[点歌]{D} 冷却中，请等 {L}{1}秒{D} 再点。"
+	}
+	"Queue_Full"
+	{
+		"#format"	"{1:d}"
+		"en"		"{G}[Music]{D} Queue is full (max {1})."
+		"zho"		"{G}[點歌]{D} 佇列已滿（上限 {1} 首）。"
+		"chi"		"{G}[点歌]{D} 队列已满（上限 {1} 首）。"
+	}
+	"Track_Loading"
+	{
+		"#format"	"{1:s}"
+		"en"		"{G}[Music]{D} Loading {O}{1}{D}..."
+		"zho"		"{G}[點歌]{D} 正在載入 {O}{1}{D}..."
+		"chi"		"{G}[点歌]{D} 正在加载 {O}{1}{D}..."
+	}
+	"Track_Queued"
+	{
+		"#format"	"{1:s},{2:s},{3:d}"
+		"en"		"{G}[Music]{D} Queued #{3}: {O}{2}{D} ({L}{1}{D})"
+		"zho"		"{G}[點歌]{D} 已排第 #{3}：{O}{2}{D} ({L}{1}{D})"
+		"chi"		"{G}[点歌]{D} 已排第 #{3}：{O}{2}{D} ({L}{1}{D})"
+	}
+	"Now_Playing_Line"
+	{
+		"#format"	"{1:s},{2:s}"
+		"en"		"{G}[Music]{D} Playing: {O}{1}{D} ({L}{2}{D})"
+		"zho"		"{G}[點歌]{D} 播放：{O}{1}{D} ({L}{2}{D})"
+		"chi"		"{G}[点歌]{D} 播放：{O}{1}{D} ({L}{2}{D})"
+	}
+	"Playback_Error"
+	{
+		"#format"	"{1:s},{2:s}"
+		"en"		"{G}[Music]{D} Failed {O}{1}{D}: {2}"
+		"zho"		"{G}[點歌]{D} 播放失敗 {O}{1}{D}：{2}"
+		"chi"		"{G}[点歌]{D} 播放失败 {O}{1}{D}：{2}"
+	}
+	"Nothing_Playing"
+	{
+		"en"		"{G}[Music]{D} Nothing is playing right now."
+		"zho"		"{G}[點歌]{D} 目前沒有在播歌曲。"
+		"chi"		"{G}[点歌]{D} 当前没有在播歌曲。"
+	}
+	"Track_Skipped_By"
+	{
+		"#format"	"{1:s},{2:s}"
+		"en"		"{G}[Music]{D} {L}{1}{D} skipped {O}{2}{D}."
+		"zho"		"{G}[點歌]{D} {L}{1}{D} 切掉了 {O}{2}{D}。"
+		"chi"		"{G}[点歌]{D} {L}{1}{D} 切掉了 {O}{2}{D}。"
+	}
+	"Already_Voted_Skip"
+	{
+		"en"		"{G}[Music]{D} You already voted to skip."
+		"zho"		"{G}[點歌]{D} 你已經投過切歌票了。"
+		"chi"		"{G}[点歌]{D} 你已经投过切歌票了。"
+	}
+	"Vote_Skip_Progress"
+	{
+		"#format"	"{1:s},{2:d},{3:d}"
+		"en"		"{G}[Music]{D} {L}{1}{D} voted skip ({2}/{3})."
+		"zho"		"{G}[點歌]{D} {L}{1}{D} 投票切歌 ({2}/{3})。"
+		"chi"		"{G}[点歌]{D} {L}{1}{D} 投票切歌 ({2}/{3})。"
+	}
+	"Vote_Skip_Passed"
+	{
+		"#format"	"{1:s}"
+		"en"		"{G}[Music]{D} Vote passed, skipping {O}{1}{D}."
+		"zho"		"{G}[點歌]{D} 投票通過，已跳過 {O}{1}{D}。"
+		"chi"		"{G}[点歌]{D} 投票通过，已跳过 {O}{1}{D}。"
+	}
+	"Playback_Stopped_By"
+	{
+		"#format"	"{1:s}"
+		"en"		"{G}[Music]{D} {L}{1}{D} stopped playback and cleared the queue."
+		"zho"		"{G}[點歌]{D} {L}{1}{D} 已停止播放並清空佇列。"
+		"chi"		"{G}[点歌]{D} {L}{1}{D} 已停止播放并清空队列。"
+	}
+	"Queue_Empty"
+	{
+		"en"		"{G}[Music]{D} Queue is empty."
+		"zho"		"{G}[點歌]{D} 目前佇列為空。"
+		"chi"		"{G}[点歌]{D} 当前队列为空。"
+	}
+	"Queue_No_Upcoming"
+	{
+		"en"		"{G}[Music]{D} No upcoming tracks."
+		"zho"		"{G}[點歌]{D} 沒有下一首待播。"
+		"chi"		"{G}[点歌]{D} 没有下一首待播。"
+	}
+	"Queue_Item_Line"
+	{
+		"#format"	"{1:d},{2:s},{3:s}"
+		"en"		"#{1} {O}{2}{D} ({L}{3}{D})"
+		"zho"		"#{1} {O}{2}{D} ({L}{3}{D})"
+		"chi"		"#{1} {O}{2}{D} ({L}{3}{D})"
+	}
+	"Queue_More_Items"
+	{
+		"#format"	"{1:d}"
+		"en"		"{G}[Music]{D} ... +{1} more."
+		"zho"		"{G}[點歌]{D} … 還有 {1} 首。"
+		"chi"		"{G}[点歌]{D} … 还有 {1} 首。"
+	}
+	"Current_Volume"
+	{
+		"#format"	"{1:.2f}"
+		"en"		"{G}[Music]{D} Volume: {L}{1}{D} (use !vol 0.05-2.0)"
+		"zho"		"{G}[點歌]{D} 目前音量：{L}{1}{D}（!vol 0.05-2.0）"
+		"chi"		"{G}[点歌]{D} 当前音量：{L}{1}{D}（!vol 0.05-2.0）"
+	}
+	"Volume_Changed"
+	{
+		"#format"	"{1:s},{2:.2f}"
+		"en"		"{G}[Music]{D} {L}{1}{D} set volume to {L}{2}{D}."
+		"zho"		"{G}[點歌]{D} {L}{1}{D} 將音量設為 {L}{2}{D}。"
+		"chi"		"{G}[点歌]{D} {L}{1}{D} 将音量设为 {L}{2}{D}。"
+	}
+	"Mute_Enabled"
+	{
+		"en"		"{G}[Music]{D} Music muted for you (player mic unaffected)."
+		"zho"		"{G}[點歌]{D} 已屏蔽點歌聲音（不影響隊友開麥）。"
+		"chi"		"{G}[点歌]{D} 已屏蔽点歌声音（不影响队友开麦）。"
+	}
+	"Mute_Disabled"
+	{
+		"en"		"{G}[Music]{D} Music unmuted."
+		"zho"		"{G}[點歌]{D} 已恢復點歌聲音。"
+		"chi"		"{G}[点歌]{D} 已恢复点歌声音。"
+	}
+	"Help_Line_1"
+	{
+		"en"		"{G}[Music]{D} {L}!osu{D} / {L}!wy{D} / {L}!bili{D} <ID/roll [tag]> | {L}!roll [site] [tag]"
+		"zho"		"{G}[點歌]{D} {L}!osu{D} / {L}!wy{D} / {L}!bili{D} <ID/roll [標籤]> | {L}!roll [標籤]"
+		"chi"		"{G}[点歌]{D} {L}!osu{D} / {L}!wy{D} / {L}!bili{D} <ID/roll [标签]> | {L}!roll [标签]"
+	}
+	"Help_Line_2"
+	{
+		"en"		"{G}[Music]{D} {L}!skip{D} | {L}!queue{D} | {L}!nomusic{D} | Admin: {L}!stop !vol !play"
+		"zho"		"{G}[點歌]{D} {L}!skip{D} 切歌 | {L}!queue{D} 佇列 | {L}!nomusic{D} 靜音 | 管理: {L}!stop !vol"
+		"chi"		"{G}[点歌]{D} {L}!skip{D} 切歌 | {L}!queue{D} 队列 | {L}!nomusic{D} 静音 | 管理: {L}!stop !vol"
+	}
+}

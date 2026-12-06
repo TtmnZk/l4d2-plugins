@@ -1,0 +1,73 @@
+# L4D2 SourceMod 插件合集 (`l4d2-plugins`)
+
+收录自用与适配优化的 **Left 4 Dead 2** SourceMod 服务端插件（均已在 **SourceMod 1.12+** 环境下验证编译，解压即可部署）。
+
+---
+
+## 收录插件一览
+
+| 插件目录 | 版本 | 平台支持 | 简介 | 详细文档 / 独立仓库 |
+| :--- | :---: | :--- | :--- | :--- |
+| `plugins/l4d_machine` | **v1.11** | Linux & Windows (SM 1.12+) | **智能机枪（魔改适配版）**：适配最新 L4D2 SM 1.12+；修复旧版顿挫、崩溃与内存隐患；仅在**背上**或**叛变**时自动索敌，自动伤害为玩家操控 **1/3** | [l4d_machine 说明文档](plugins/l4d_machine/README.md) |
+| `plugins/l4d2_voice_audio` | **1.0** | Linux 32-bit (`.so`) & Windows 32-bit (`.dll`) | **连麦语音点歌**：通过 L4D2 内置语音通道实时播放 **网易云音乐**、**osu! 试听**、**Bilibili 视频音频** 与 **MP3/OGG/M4A 直链**，客户端零下载 | [l4d2_voice_audio 说明文档](plugins/l4d2_voice_audio/README.md) · [C++ 源码仓库](https://github.com/TtmnZk/l4d2-voice-audio) |
+
+---
+
+## 快速安装（Releases 压缩包）
+
+前往本仓库 **[Releases](https://github.com/TtmnZk/l4d2-plugins/releases)** 下载对应压缩包，直接解压覆盖到服务端 **`left4dead2/`** 根目录即可（压缩包内已按 `addons/` 和 `cfg/` 标准目录结构打包）：
+
+| 发布包 | 包含内容 | 适用场景 |
+| :--- | :--- | :--- |
+| `l4d2-plugins-all.zip` | 全部插件（含 Linux `.so` + Windows `.dll`） | 双平台通用完整合集 |
+| `l4d2-plugins-linux.zip` | 全部插件（仅含 Linux `.so`） | Linux 专用服务器 |
+| `l4d2-plugins-windows.zip` | 全部插件（仅含 Windows `.dll`） | Windows 专用服 / 本地服 |
+| `l4d_machine-v1.11.zip` | 仅智能机枪插件（`.smx` + `.sp` + `.cfg`） | 单独安装/升级智能机枪 |
+| `l4d2_voice_audio-all.zip` | 仅连麦语音点歌插件（双平台扩展） | 单独安装语音点歌 |
+
+### 部署后检查
+
+1. **语音点歌（`l4d2_voice_audio`）** 建议在 `left4dead2/cfg/server.cfg` 中添加：
+   ```cfg
+   sv_voiceenable 1
+   sv_voicecodec vaudio_speex
+   sv_voicequality 5
+   ```
+   > Linux 服务端需确保系统存在 32 位 `libcurl`（大多数面板镜像已内置；Debian/Ubuntu 可安装 `libcurl4:i386`）。
+2. 重启地图或在控制台执行：
+   ```text
+   sm plugins list
+   ```
+   确认列表中出现 `Machine`（`1.11`）和 `L4D2 Voice Audio` 即表示安装成功。
+
+---
+
+## 常用指令速查
+
+### 1. 智能机枪 (`l4d_machine`)
+
+- `!machine` / `sm_machine`：身前随机生成一架机枪（`0`=L4D1 加特林，`1`=L4D2 .50 重机枪）
+- `!removemachine` / `sm_removemachine`：准星对准移除机枪
+- **蹲下 (`Ctrl`) + 右键推**：背起机枪并开启 **背上自动护航**
+- **长按 `E` (> 0.5s)**：放下机枪（切换为地面手动机枪，不自动索敌）
+- **对准弹药堆按 `E`**：背着机枪时补满弹药
+
+### 2. 连麦语音点歌 (`l4d2_voice_audio`)
+
+- `!wy <ID或网址>` / `!wy roll [标签]`：播放网易云音乐 / 随机 Roll
+- `!bili <BV或网址> [分P]` / `!bili roll [标签]`：播放 B 站音频 / 随机 Roll
+- `!osu <谱面ID或网址>` / `!osu roll [标签]`：播放 osu! 谱面试听 / 随机 Roll
+- `!roll [osu|wy|bili] [标签]`：全站随机或按关键词点歌
+- `!skip` / `!stop` / `!queue` / `!vol <0.1~2.0>` / `!muteradio` / `!radiohelp`
+
+---
+
+## 本地重新打包
+
+如需修改配置或补充插件后重新生成全部压缩包，可在仓库根目录执行：
+
+```bash
+python scripts/package.py
+```
+
+生成的压缩包会输出到 `dist/` 目录中。
