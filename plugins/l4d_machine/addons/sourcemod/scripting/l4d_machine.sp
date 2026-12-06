@@ -73,8 +73,11 @@ float g_fLastSISpawnRollTime[MAXPLAYERS + 1];
 ArrayList g_hVanillaGuns = null;
 int g_iLaserModel = -1;
 
+int g_iPointHurtRef = INVALID_ENT_REFERENCE;
 int g_iTraceIgnoreGun = -1;
 int g_iTraceIgnoreCarrier = -1;
+int g_iTraceGunTeam = 0;
+int g_iLastLosBlockEnt = -1;
 bool g_bDebugMode = false;
 float g_fLastDebugPrint = 0.0;
 
@@ -112,7 +115,7 @@ public Plugin myinfo =
 	name = "Machine",
 	author = "Pan Xiaohai (SM 1.12+ adapted)",
 	description = "Intelligent Machine Gun for L4D & L4D2",
-	version = "1.18",
+	version = "1.19",
 	url = "https://forums.alliedmods.net/showthread.php?p=1531345"
 };
 
@@ -504,7 +507,21 @@ public Action Cmd_DebugMode(int client, int args)
 {
 	g_bDebugMode = !g_bDebugMode;
 	g_fLastDebugPrint = 0.0;
-	ReplyToCommand(client, "[l4d_machine] Debug mode: %s", g_bDebugMode ? "ON" : "OFF");
+	ReplyToCommand(client, "[l4d_machine v1.19] Debug: %s (guns=%d, enable=%d, mode=%d, scale=%.3f, dmgInf=%.1f, dmgSurv=%.1f)",
+		g_bDebugMode ? "ON" : "OFF", g_iMachineCount, g_cvEnable.IntValue, g_cvDamageMode.IntValue,
+		g_cvAutoDamageScale.FloatValue, g_cvDmgInfected.FloatValue, g_cvDmgSurvivor.FloatValue);
+
+	if (g_bDebugMode)
+	{
+		for (int i = 0; i < g_iMachineCount; i++)
+		{
+			int gun = EntRefToEntIndex(g_iGunRef[i]);
+			int overheated = (gun != INVALID_ENT_REFERENCE && IsValidEntity(gun) && HasEntProp(gun, Prop_Send, "m_overheated")) ? GetEntProp(gun, Prop_Send, "m_overheated") : -1;
+			int enemy = EntRefToEntIndex(g_iGunEnemyRef[i]);
+			ReplyToCommand(client, "[MG Debug] gun[%d] state=%d team=%d carrier=%d ammo=%d overheat=%d enemy=%d",
+				i, g_iGunState[i], g_iGunTeam[i], g_iGunCarrier[i], g_iGunAmmo[i], overheated, enemy);
+		}
+	}
 	return Plugin_Handled;
 }
 
@@ -565,7 +582,11 @@ int GetMinigun(int client)
 
 public bool TraceRayFilterGun(int entity, int mask, any data)
 {
-	return (entity != g_iTraceIgnoreGun && entity != g_iTraceIgnoreCarrier);
+	if (entity == g_iTraceIgnoreGun || entity == g_iTraceIgnoreCarrier)
+		return false;
+	if (g_iTraceGunTeam > 0 && entity > 0 && entity <= MaxClients && IsClientInGame(entity) && GetClientTeam(entity) == g_iTraceGunTeam)
+		return false;
+	return true;
 }
 
 int GetEffectiveAmmoType(int index)
@@ -757,6 +778,58 @@ float GetAutoFireDamage(int index, int team)
 	return g_cvDmgSurvivor.FloatValue * scale;
 }
 
+void ApplyPointHurtFallback(int victim, int hurtAttacker, int applyDamage, int ammoType)
+{
+	int pointHurt = EntRefToEntIndex(g_iPointHurtRef);
+	if (pointHurt == INVALID_ENT_REFERENCE || !IsValidEntity(pointHurt))
+	{
+		pointHurt = CreateEntityByName("point_hurt");
+		if (pointHurt == -1)
+			return;
+		DispatchKeyValue(pointHurt, "Damage", "10");
+		DispatchKeyValue(pointHurt, "DamageType", "2");
+		DispatchSpawn(pointHurt);
+		g_iPointHurtRef = EntIndexToEntRef(pointHurt);
+	}
+
+	if (HasEntProp(victim, Prop_Send, "m_vecOrigin"))
+	{
+		float victimPos[3];
+		GetEntPropVector(victim, Prop_Send, "m_vecOrigin", victimPos);
+		TeleportEntity(pointHurt, victimPos, NULL_VECTOR, NULL_VECTOR);
+	}
+
+	char oldName[64];
+	oldName[0] = '\0';
+	if (HasEntProp(victim, Prop_Data, "m_iName"))
+	{
+		GetEntPropString(victim, Prop_Data, "m_iName", oldName, sizeof(oldName));
+	}
+
+	char targetName[32];
+	FormatEx(targetName, sizeof(targetName), "l4d_mg_t%d", victim);
+	DispatchKeyValue(victim, "targetname", targetName);
+	DispatchKeyValue(pointHurt, "DamageTarget", targetName);
+
+	char dmgStr[16];
+	IntToString(applyDamage, dmgStr, sizeof(dmgStr));
+	DispatchKeyValue(pointHurt, "Damage", dmgStr);
+
+	if (ammoType == 1)
+		DispatchKeyValue(pointHurt, "DamageType", "8");
+	else if (ammoType == 2)
+		DispatchKeyValue(pointHurt, "DamageType", "64");
+	else
+		DispatchKeyValue(pointHurt, "DamageType", "2");
+
+	AcceptEntityInput(pointHurt, "Hurt", (hurtAttacker > 0) ? hurtAttacker : -1);
+
+	if (IsValidEntity(victim))
+	{
+		DispatchKeyValue(victim, "targetname", oldName);
+	}
+}
+
 void ApplyAutoFireDamage(int index, int victim, int attacker, int team)
 {
 	if (victim <= 0 || !IsValidEntity(victim))
@@ -764,13 +837,33 @@ void ApplyAutoFireDamage(int index, int victim, int attacker, int team)
 
 	float fireDamage = GetAutoFireDamage(index, team);
 	if (fireDamage <= 0.0)
+	{
+		if (g_bDebugMode)
+		{
+			float now = GetEngineTime();
+			if (now - g_fLastDebugPrint >= 0.5)
+			{
+				g_fLastDebugPrint = now;
+				PrintToChatAll("[MG Debug] SKIP team=%d fireDmg=%.2f total=0.00 min=0.0", team, fireDamage);
+			}
+		}
 		return;
+	}
 
 	float totalDamage = fireDamage + g_fGunDamageRemainder[index];
 	float minHitDamage = (team == 2) ? 4.0 : 1.0;
 	if (totalDamage < minHitDamage)
 	{
 		g_fGunDamageRemainder[index] = totalDamage;
+		if (g_bDebugMode)
+		{
+			float now = GetEngineTime();
+			if (now - g_fLastDebugPrint >= 0.5)
+			{
+				g_fLastDebugPrint = now;
+				PrintToChatAll("[MG Debug] SKIP team=%d fireDmg=%.2f total=%.2f min=%.1f", team, fireDamage, totalDamage, minHitDamage);
+			}
+		}
 		return;
 	}
 
@@ -805,6 +898,7 @@ void ApplyAutoFireDamage(int index, int victim, int attacker, int team)
 	float bufBefore = (victim <= MaxClients && HasEntProp(victim, Prop_Send, "m_healthBuffer")) ? GetEntPropFloat(victim, Prop_Send, "m_healthBuffer") : 0.0;
 
 	SDKHooks_TakeDamage(victim, inflictor, hurtAttacker, float(applyDamage), dmgType, -1, NULL_VECTOR, NULL_VECTOR, true);
+	int method = 1;
 
 	int hpAfter = hpBefore;
 	float bufAfter = bufBefore;
@@ -815,18 +909,23 @@ void ApplyAutoFireDamage(int index, int victim, int attacker, int team)
 		bufAfter = (victim <= MaxClients && HasEntProp(victim, Prop_Send, "m_healthBuffer")) ? GetEntPropFloat(victim, Prop_Send, "m_healthBuffer") : 0.0;
 		if (hpAfter >= hpBefore && bufAfter >= bufBefore - 0.1)
 		{
-			int fallbackType = (type == 1) ? DMG_BURN : ((type == 2) ? DMG_BLAST : DMG_GENERIC);
-			SDKHooks_TakeDamage(victim, 0, hurtAttacker, float(applyDamage), fallbackType, -1, NULL_VECTOR, NULL_VECTOR, true);
+			ApplyPointHurtFallback(victim, hurtAttacker, applyDamage, type);
 			if (IsValidEntity(victim))
 			{
 				hpAfter = HasEntProp(victim, Prop_Data, "m_iHealth") ? GetEntProp(victim, Prop_Data, "m_iHealth") : -1;
 				bufAfter = (victim <= MaxClients && HasEntProp(victim, Prop_Send, "m_healthBuffer")) ? GetEntPropFloat(victim, Prop_Send, "m_healthBuffer") : 0.0;
-				if (hpAfter >= hpBefore && bufAfter >= bufBefore - 0.1)
+				if (hpAfter < hpBefore || bufAfter < bufBefore - 0.1)
 				{
-					SDKHooks_TakeDamage(victim, 0, 0, float(applyDamage), DMG_GENERIC, -1, NULL_VECTOR, NULL_VECTOR, true);
+					method = 2;
+				}
+				else
+				{
+					SDKHooks_TakeDamage(victim, 0, 0, float(applyDamage), DMG_GENERIC, -1, NULL_VECTOR, NULL_VECTOR, false);
 					if (IsValidEntity(victim))
 					{
 						hpAfter = HasEntProp(victim, Prop_Data, "m_iHealth") ? GetEntProp(victim, Prop_Data, "m_iHealth") : -1;
+						bufAfter = (victim <= MaxClients && HasEntProp(victim, Prop_Send, "m_healthBuffer")) ? GetEntPropFloat(victim, Prop_Send, "m_healthBuffer") : 0.0;
+						method = (hpAfter < hpBefore || bufAfter < bufBefore - 0.1) ? 3 : 0;
 					}
 				}
 			}
@@ -839,14 +938,23 @@ void ApplyAutoFireDamage(int index, int victim, int attacker, int team)
 		if (now - g_fLastDebugPrint >= 0.5)
 		{
 			g_fLastDebugPrint = now;
-			PrintToChatAll("[MG Debug] HIT team=%d mode=%d scale=%.3f victim=%d atk=%d dmg=%d hp:%d->%d",
-				team, g_cvDamageMode.IntValue, g_cvAutoDamageScale.FloatValue, victim, hurtAttacker, applyDamage, hpBefore, hpAfter);
+			PrintToChatAll("[MG Debug] HIT team=%d mode=%d scale=%.3f victim=%d atk=%d dmg=%d hp:%d->%d m=%d",
+				team, g_cvDamageMode.IntValue, g_cvAutoDamageScale.FloatValue, victim, hurtAttacker, applyDamage, hpBefore, hpAfter, method);
 		}
 	}
 }
 
 void ResetAllState(bool removeEntities)
 {
+	if (removeEntities)
+	{
+		int pointHurt = EntRefToEntIndex(g_iPointHurtRef);
+		if (pointHurt != INVALID_ENT_REFERENCE && IsValidEntity(pointHurt))
+		{
+			RemoveEntity(pointHurt);
+		}
+	}
+	g_iPointHurtRef = INVALID_ENT_REFERENCE;
 	if (g_hVanillaGuns != null)
 	{
 		if (removeEntities)
@@ -1328,6 +1436,7 @@ void DropMiniGunToGround(int gun, const float origin[3], const float angles[3])
 
 	g_iTraceIgnoreGun = gun;
 	g_iTraceIgnoreCarrier = 0;
+	g_iTraceGunTeam = 0;
 	Handle trace = TR_TraceRayFilterEx(startPos, downAng, MASK_SOLID_BRUSHONLY, RayType_Infinite, TraceRayFilterGun);
 	if (TR_DidHit(trace))
 	{
@@ -2002,6 +2111,11 @@ void ScanAndShotEnemy(int index, float time, float interval)
 
 	if (newEnemy == 0)
 	{
+		if (g_bDebugMode && time - g_fLastDebugPrint >= 0.5)
+		{
+			g_fLastDebugPrint = time;
+			PrintToChatAll("[MG Debug] NO_TARGET idx=%d state=%d team=%d scanned=%d blockEnt=%d", index, g_iGunState[index], g_iGunTeam[index], g_iInfectedCount, g_iLastLosBlockEnt);
+		}
 		UpdateGunFiringAndHeat(index, gun, time, interval);
 		return;
 	}
@@ -2062,6 +2176,16 @@ void ScanAndShotEnemy(int index, float time, float interval)
 			g_fGunFireStopTime[index] = time + g_fFireInterval + 0.15;
 			g_fGunLastCarryTime[index] = time;
 		}
+		else if (g_iGunAmmo[index] <= 0 && g_bDebugMode && time - g_fLastDebugPrint >= 0.5)
+		{
+			g_fLastDebugPrint = time;
+			PrintToChatAll("[MG Debug] WAIT idx=%d team=%d enemy=%d overheat=%d ammo=%d rem=(%.1f,%.1f)", index, g_iGunTeam[index], newEnemy, overheated, g_iGunAmmo[index], remDiff0, remDiff1);
+		}
+	}
+	else if (g_bDebugMode && time - g_fLastDebugPrint >= 0.5)
+	{
+		g_fLastDebugPrint = time;
+		PrintToChatAll("[MG Debug] WAIT idx=%d team=%d enemy=%d overheat=%d ammo=%d rem=(%.1f,%.1f)", index, g_iGunTeam[index], newEnemy, overheated, g_iGunAmmo[index], remDiff0, remDiff1);
 	}
 
 	UpdateGunFiringAndHeat(index, gun, time, interval);
@@ -2097,6 +2221,11 @@ void ScanAndShotCarried(int index, int carrier, float time, float interval)
 
 	if (newEnemy == 0)
 	{
+		if (g_bDebugMode && time - g_fLastDebugPrint >= 0.5)
+		{
+			g_fLastDebugPrint = time;
+			PrintToChatAll("[MG Debug] NO_TARGET idx=%d state=%d team=%d scanned=%d blockEnt=%d", index, g_iGunState[index], g_iGunTeam[index], g_iInfectedCount, g_iLastLosBlockEnt);
+		}
 		UpdateGunFiringAndHeat(index, gun, time, interval);
 		return;
 	}
@@ -2156,6 +2285,16 @@ void ScanAndShotCarried(int index, int carrier, float time, float interval)
 			g_fGunFireStopTime[index] = time + g_fFireInterval + 0.15;
 			g_fGunLastCarryTime[index] = time;
 		}
+		else if (g_iGunAmmo[index] <= 0 && g_bDebugMode && time - g_fLastDebugPrint >= 0.5)
+		{
+			g_fLastDebugPrint = time;
+			PrintToChatAll("[MG Debug] WAIT idx=%d team=%d enemy=%d overheat=%d ammo=%d rem=(%.1f,%.1f)", index, g_iGunTeam[index], newEnemy, overheated, g_iGunAmmo[index], remDiff0, remDiff1);
+		}
+	}
+	else if (g_bDebugMode && time - g_fLastDebugPrint >= 0.5)
+	{
+		g_fLastDebugPrint = time;
+		PrintToChatAll("[MG Debug] WAIT idx=%d team=%d enemy=%d overheat=%d ammo=%d rem=(%.1f,%.1f)", index, g_iGunTeam[index], newEnemy, overheated, g_iGunAmmo[index], remDiff0, remDiff1);
 	}
 
 	UpdateGunFiringAndHeat(index, gun, time, interval);
@@ -2274,52 +2413,72 @@ int IsEnemyVisible(int gun, int ent, const float gunPos[3], float hitPos[3], flo
 	if (!IsValidEnemy(ent, team))
 		return 0;
 
-	float targetPos[3];
-	GetEntPropVector(ent, Prop_Send, "m_vecOrigin", targetPos);
+	float origin[3];
+	GetEntPropVector(ent, Prop_Send, "m_vecOrigin", origin);
+
+	float heights[2];
 	if (ent <= MaxClients)
 	{
 		bool lowProfile = ((GetEntityFlags(ent) & FL_DUCKING) != 0)
 			|| (HasEntProp(ent, Prop_Send, "m_isIncapacitated") && GetEntProp(ent, Prop_Send, "m_isIncapacitated") != 0)
 			|| (g_bL4D2 && HasEntProp(ent, Prop_Send, "m_zombieClass") && GetEntProp(ent, Prop_Send, "m_zombieClass") == 5);
-		targetPos[2] += lowProfile ? 20.0 : 38.0;
+		heights[0] = lowProfile ? 20.0 : 38.0;
+		heights[1] = lowProfile ? 32.0 : 58.0;
 	}
 	else
 	{
-		targetPos[2] += 35.0;
+		heights[0] = 35.0;
+		heights[1] = 54.0;
 	}
-
-	if (GetVectorDistance(gunPos, targetPos) > g_fFireRange)
-		return 0;
-
-	SubtractVectors(targetPos, gunPos, angle);
-	GetVectorAngles(angle, angle);
 
 	g_iTraceIgnoreGun = gun;
 	g_iTraceIgnoreCarrier = ignoreClient;
-	Handle trace = TR_TraceRayFilterEx(gunPos, targetPos, MASK_SHOT, RayType_EndPoint, TraceRayFilterGun);
-	int newEnemy = 0;
+	g_iTraceGunTeam = team;
 
-	if (TR_DidHit(trace))
+	for (int h = 0; h < 2; h++)
 	{
-		int hitEnt = TR_GetEntityIndex(trace);
-		if (hitEnt > 0 && IsValidEnemy(hitEnt, team))
+		float targetPos[3];
+		CopyVector(origin, targetPos);
+		targetPos[2] += heights[h];
+
+		if (GetVectorDistance(gunPos, targetPos) > g_fFireRange)
+			continue;
+
+		Handle trace = TR_TraceRayFilterEx(gunPos, targetPos, MASK_SHOT, RayType_EndPoint, TraceRayFilterGun);
+		if (TR_DidHit(trace))
 		{
-			TR_GetEndPosition(hitPos, trace);
-			if (GetVectorDistance(gunPos, hitPos) <= g_fFireRange)
+			int hitEnt = TR_GetEntityIndex(trace);
+			if (hitEnt > 0 && IsValidEnemy(hitEnt, team))
 			{
-				newEnemy = hitEnt;
+				TR_GetEndPosition(hitPos, trace);
+				delete trace;
+				if (GetVectorDistance(gunPos, hitPos) <= g_fFireRange)
+				{
+					SubtractVectors(hitPos, gunPos, angle);
+					GetVectorAngles(angle, angle);
+					g_iTraceGunTeam = 0;
+					return hitEnt;
+				}
+			}
+			else
+			{
+				g_iLastLosBlockEnt = hitEnt;
+				delete trace;
 			}
 		}
-	}
-	else
-	{
-		// Nothing obstructed the segment [gunPos, targetPos]
-		CopyVector(targetPos, hitPos);
-		newEnemy = ent;
+		else
+		{
+			delete trace;
+			CopyVector(targetPos, hitPos);
+			SubtractVectors(hitPos, gunPos, angle);
+			GetVectorAngles(angle, angle);
+			g_iTraceGunTeam = 0;
+			return ent;
+		}
 	}
 
-	delete trace;
-	return newEnemy;
+	g_iTraceGunTeam = 0;
+	return 0;
 }
 
 void Shot(int client, int index, int team, const float muzzlePos[3], const float shotAngle[3], int enemy, const float hitPos[3])

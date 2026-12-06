@@ -1,10 +1,10 @@
-# Intelligent Machine Gun (`l4d_machine`) v1.18 使用说明
+# Intelligent Machine Gun (`l4d_machine`) v1.19 使用说明
 
 基于 Pan Xiaohai 原版（v1.07）适配至 **Left 4 Dead 2 / Left 4 Dead** 最新 **SourceMod 1.12 / 1.13** 环境的智能机枪插件。
 
 ---
 
-## 一、版本特性（v1.18）
+## 一、版本特性（v1.19）
 
 - **全新 SourcePawn 语法与 SM 1.12+ 兼容**：移除旧版废弃 API，修复实体双重释放崩溃、目标名覆盖、越界访问及断线状态残留等隐患。
 - **原版机枪与自瞄机枪彻底分离**：
@@ -42,7 +42,7 @@ sm plugins reload l4d_machine
 sm plugins list
 ```
 
-看到 `Machine`（版本 `1.18`）即表示已成功运行。
+看到 `Machine`（版本 `1.19`）即表示已成功运行。
 
 ---
 
@@ -57,7 +57,7 @@ sm plugins list
 | `!mg 1` / `!machine 1` | 生成 **L4D2 原版 .50 重机枪**（`prop_minigun`） |
 | `!removemachine` / `!rmg` / `sm_removemachine` / `sm_rmg` | 准星对准机枪将其移除（支持原版机枪与自瞄机枪） |
 | `!smartmg` / `sm_smartmg` | 仅管理员：直接生成一架带特殊外观与自瞄功能的加特林战利品机枪（用于测试） |
-| `!mgdebug` / `sm_mgdebug` | 仅管理员：切换自瞄命中与扣血调试输出（用于排查伤害/命中日志） |
+| `!mgdebug` / `sm_mgdebug` | 仅管理员：切换全链路调试输出（打印版本号、机关状态、索敌受阻实体、`SKIP`/`WAIT`/`HIT` 与扣血方式 `m=1/2/3/0`） |
 
 > 生成条件：必须为存活的生还者，且双脚站在地面上。
 
