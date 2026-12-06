@@ -112,7 +112,7 @@ public Plugin myinfo =
 	name = "Machine",
 	author = "Pan Xiaohai (SM 1.12+ adapted)",
 	description = "Intelligent Machine Gun for L4D & L4D2",
-	version = "1.16",
+	version = "1.17",
 	url = "https://forums.alliedmods.net/showthread.php?p=1531345"
 };
 
@@ -839,7 +839,7 @@ void ApplyAutoFireDamage(int index, int victim, int attacker, int team)
 		if (now - g_fLastDebugPrint >= 0.5)
 		{
 			g_fLastDebugPrint = now;
-			PrintToChatAll("[MG Debug] team=%d mode=%d scale=%.3f victim=%d atk=%d dmg=%d hp:%d->%d",
+			PrintToChatAll("[MG Debug] HIT team=%d mode=%d scale=%.3f victim=%d atk=%d dmg=%d hp:%d->%d",
 				team, g_cvDamageMode.IntValue, g_cvAutoDamageScale.FloatValue, victim, hurtAttacker, applyDamage, hpBefore, hpAfter);
 		}
 	}
@@ -2014,8 +2014,8 @@ void ScanAndShotEnemy(int index, float time, float interval)
 	float diff0 = AngleDiff(targetAngle[0], gunAngle[0]);
 	float diff1 = AngleDiff(targetAngle[1], gunAngle[1]);
 
-	float turn0 = 180.0 * Sign(diff0) * interval;
-	float turn1 = 360.0 * Sign(diff1) * interval;
+	float turn0 = 360.0 * Sign(diff0) * interval;
+	float turn1 = 720.0 * Sign(diff1) * interval;
 	if (FloatAbs(turn0) >= FloatAbs(diff0)) turn0 = diff0;
 	if (FloatAbs(turn1) >= FloatAbs(diff1)) turn1 = diff1;
 
@@ -2026,19 +2026,22 @@ void ScanAndShotEnemy(int index, float time, float interval)
 	newGunAngle[2] = 0.0;
 
 	DispatchKeyValueVector(gun, "Angles", newGunAngle);
+
+	float remDiff0 = AngleDiff(targetAngle[0], newGunAngle[0]);
+	float remDiff1 = AngleDiff(targetAngle[1], newGunAngle[1]);
+
 	if (time < g_fGunFireStopTime[index])
 	{
 		DrawInfraredLaser(index, gunPos, hitPos, time);
 	}
 
 	int overheated = HasEntProp(gun, Prop_Send, "m_overheated") ? GetEntProp(gun, Prop_Send, "m_overheated") : 0;
-	if (overheated == 0 && FloatAbs(diff0) < 25.0 && FloatAbs(diff1) < 25.0)
+	if (overheated == 0 && FloatAbs(remDiff0) < 10.0 && FloatAbs(remDiff1) < 10.0)
 	{
 		if (time >= g_fGunFireTime[index] && g_iGunAmmo[index] > 0)
 		{
 			g_fGunFireTime[index] = time + g_fFireInterval;
-			bool aimLocked = (FloatAbs(diff0) < 10.0 && FloatAbs(diff1) < 12.0);
-			Shot(user, index, gun, g_iGunTeam[index], gunPos, gunPos, newGunAngle, 0, newEnemy, hitPos, aimLocked);
+			Shot(user, index, gun, g_iGunTeam[index], gunPos, gunPos, newGunAngle, 0, newEnemy, hitPos, true);
 			g_iGunAmmo[index]--;
 			g_iAmmoIndicator[index]++;
 
@@ -2103,19 +2106,15 @@ void ScanAndShotCarried(int index, int carrier, float time, float interval)
 	NormalizeVector(enemyDir, enemyDir);
 	GetVectorAngles(enemyDir, targetAngle);
 
-	float diff0 = AngleDiff(targetAngle[0], g_fGunAimAngle[index][0]);
-	float diff1 = AngleDiff(targetAngle[1], g_fGunAimAngle[index][1]);
-
-	float turn0 = 180.0 * Sign(diff0) * interval;
-	float turn1 = 360.0 * Sign(diff1) * interval;
-	if (FloatAbs(turn0) >= FloatAbs(diff0)) turn0 = diff0;
-	if (FloatAbs(turn1) >= FloatAbs(diff1)) turn1 = diff1;
-
-	g_fGunAimAngle[index][0] += turn0;
-	if (g_fGunAimAngle[index][0] > 80.0) g_fGunAimAngle[index][0] = 80.0;
-	else if (g_fGunAimAngle[index][0] < -80.0) g_fGunAimAngle[index][0] = -80.0;
-	g_fGunAimAngle[index][1] = NormalizeAngle(g_fGunAimAngle[index][1] + turn1);
+	float targetPitch = NormalizeAngle(targetAngle[0]);
+	if (targetPitch > 85.0) targetPitch = 85.0;
+	else if (targetPitch < -85.0) targetPitch = -85.0;
+	g_fGunAimAngle[index][0] = targetPitch;
+	g_fGunAimAngle[index][1] = NormalizeAngle(targetAngle[1]);
 	g_fGunAimAngle[index][2] = 0.0;
+
+	float remDiff0 = AngleDiff(targetAngle[0], g_fGunAimAngle[index][0]);
+	float remDiff1 = AngleDiff(targetAngle[1], g_fGunAimAngle[index][1]);
 
 	float forwardVec[3], rightVec[3], muzzlePos[3];
 	GetAngleVectors(g_fGunAimAngle[index], forwardVec, rightVec, NULL_VECTOR);
@@ -2130,14 +2129,13 @@ void ScanAndShotCarried(int index, int carrier, float time, float interval)
 	}
 
 	int overheated = HasEntProp(gun, Prop_Send, "m_overheated") ? GetEntProp(gun, Prop_Send, "m_overheated") : 0;
-	if (overheated == 0 && FloatAbs(diff0) < 25.0 && FloatAbs(diff1) < 25.0)
+	if (overheated == 0 && FloatAbs(remDiff0) < 10.0 && FloatAbs(remDiff1) < 10.0)
 	{
 		if (time >= g_fGunFireTime[index] && g_iGunAmmo[index] > 0)
 		{
 			g_fGunFireTime[index] = time + g_fFireInterval;
-			bool aimLocked = (FloatAbs(diff0) < 10.0 && FloatAbs(diff1) < 12.0);
 
-			Shot(carrier, index, gun, g_iGunTeam[index], gunPos, muzzlePos, g_fGunAimAngle[index], carrier, newEnemy, hitPos, aimLocked);
+			Shot(carrier, index, gun, g_iGunTeam[index], gunPos, muzzlePos, g_fGunAimAngle[index], carrier, newEnemy, hitPos, true);
 			g_iGunAmmo[index]--;
 			g_iAmmoIndicator[index]++;
 
@@ -2316,7 +2314,7 @@ int IsEnemyVisible(int gun, int ent, const float gunPos[3], float hitPos[3], flo
 	{
 		if (newEnemy <= MaxClients)
 		{
-			if (!IsClientInGame(newEnemy) || !IsPlayerAlive(newEnemy) || GetClientTeam(newEnemy) != enemyTeam)
+			if (!IsClientInGame(newEnemy) || !IsPlayerAlive(newEnemy) || GetClientTeam(newEnemy) != enemyTeam || (enemyTeam == 3 && IsClientGhost(newEnemy)))
 			{
 				newEnemy = 0;
 			}
@@ -2345,7 +2343,7 @@ void Shot(int client, int index, int gun, int team, const float tracePos[3], con
 	GetAngleVectors(shotAngle, temp, NULL_VECTOR, NULL_VECTOR);
 	NormalizeVector(temp, temp);
 
-	float acc = 0.008;
+	float acc = 0.004;
 	temp[0] += GetRandomFloat(-1.0, 1.0) * acc;
 	temp[1] += GetRandomFloat(-1.0, 1.0) * acc;
 	temp[2] += GetRandomFloat(-1.0, 1.0) * acc;
@@ -2398,7 +2396,7 @@ void Shot(int client, int index, int gun, int team, const float tracePos[3], con
 		{
 			float lockedDist = GetVectorDistance(tracePos, lockedHitPos);
 			float traceDist = GetVectorDistance(tracePos, hitPos);
-			if (rawHitEnt == 0 && traceDist + 24.0 >= lockedDist)
+			if (traceDist + 24.0 >= lockedDist)
 			{
 				enemy = lockedEnemy;
 				CopyVector(lockedHitPos, hitPos);
@@ -2436,7 +2434,7 @@ void Shot(int client, int index, int gun, int team, const float tracePos[3], con
 				if (now - g_fLastDebugPrint >= 0.5)
 				{
 					g_fLastDebugPrint = now;
-					PrintToChatAll("[MG Debug] miss team=%d rawHit=%d locked=%d aimLocked=%d", team, rawHitEnt, lockedEnemy, aimLocked);
+					PrintToChatAll("[MG Debug] MISS team=%d rawHit=%d locked=%d aimLocked=%d", team, rawHitEnt, lockedEnemy, aimLocked);
 				}
 			}
 
@@ -2489,7 +2487,11 @@ bool IsValidEnemy(int enemy, int team)
 	int enemyTeam = (team == 2) ? 3 : 2;
 	if (enemy <= MaxClients)
 	{
-		return (IsClientInGame(enemy) && IsPlayerAlive(enemy) && GetClientTeam(enemy) == enemyTeam);
+		if (!IsClientInGame(enemy) || !IsPlayerAlive(enemy) || GetClientTeam(enemy) != enemyTeam)
+			return false;
+		if (enemyTeam == 3 && IsClientGhost(enemy))
+			return false;
+		return true;
 	}
 
 	if (enemyTeam == 3)
