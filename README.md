@@ -8,7 +8,7 @@
 
 | 插件目录 | 版本 | 平台支持 | 简介 | 详细文档 |
 | :--- | :---: | :--- | :--- | :--- |
-| `plugins/l4d_machine` | **v1.13** | Linux & Windows (SM 1.12+) | **智能机枪（魔改适配版）**：特感 5% / Tank 20% 背负自瞄机枪掉落（四重涂装/核心/激光外观区别于原版）；`!machine`/`!mg` 无限刷原版机枪 | [l4d_machine 说明文档](plugins/l4d_machine/README.md) |
+| `plugins/l4d_machine` | **v1.14** | Linux & Windows (SM 1.12+) | **智能机枪（魔改适配版）**：特感 5% / Tank 20% 背负自瞄机枪掉落（四重涂装/核心/激光外观区别于原版）；`!machine`/`!mg` 无限刷原版机枪 | [l4d_machine 说明文档](plugins/l4d_machine/README.md) |
 | `plugins/l4d2_voice_audio` | **1.0** | Linux 32-bit (`.so`) & Windows 32-bit (`.dll`) | **连麦语音点歌（完整项目源码 + 扩展）**：包含 C++ 扩展源码、`Dockerfile.linux`、构建脚本与 SourceMod 插件，支持网易云 / osu! / Bilibili / 直链，客户端零下载 | [l4d2_voice_audio 说明文档](plugins/l4d2_voice_audio/README.md) |
 
 ---
@@ -22,7 +22,7 @@
 | `l4d2-plugins-all.zip` | 全部插件（含 Linux `.so` + Windows `.dll`） | 双平台通用完整合集 |
 | `l4d2-plugins-linux.zip` | 全部插件（仅含 Linux `.so`） | Linux 专用服务器 |
 | `l4d2-plugins-windows.zip` | 全部插件（仅含 Windows `.dll`） | Windows 专用服 / 本地服 |
-| `l4d_machine-v1.13.zip` | 仅智能机枪插件（`.smx` + `.sp` + `.cfg`） | 单独安装/升级智能机枪 |
+| `l4d_machine-v1.14.zip` | 仅智能机枪插件（`.smx` + `.sp` + `.cfg`） | 单独安装/升级智能机枪 |
 | `l4d2_voice_audio-all.zip` | 仅连麦语音点歌插件（双平台扩展） | 单独安装语音点歌 |
 
 ### 部署后检查
@@ -38,7 +38,7 @@
    ```text
    sm plugins list
    ```
-   确认列表中出现 `Machine`（`1.13`）和 `L4D2 Voice Audio` 即表示安装成功。
+   确认列表中出现 `Machine`（`1.14`）和 `L4D2 Voice Audio` 即表示安装成功。
 
 ---
 

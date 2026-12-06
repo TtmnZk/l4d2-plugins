@@ -73,7 +73,6 @@ float g_fLastSISpawnRollTime[MAXPLAYERS + 1];
 ArrayList g_hVanillaGuns = null;
 int g_iLaserModel = -1;
 
-int g_iPointHurtRef = INVALID_ENT_REFERENCE;
 int g_iTraceIgnoreGun = -1;
 int g_iTraceIgnoreCarrier = -1;
 
@@ -111,7 +110,7 @@ public Plugin myinfo =
 	name = "Machine",
 	author = "Pan Xiaohai (SM 1.12+ adapted)",
 	description = "Intelligent Machine Gun for L4D & L4D2",
-	version = "1.13",
+	version = "1.14",
 	url = "https://forums.alliedmods.net/showthread.php?p=1531345"
 };
 
@@ -728,19 +727,6 @@ void ShowTrack(const float pos[3], const float endpos[3])
 	CreateTimer(0.06, Timer_DeleteParticle, EntIndexToEntRef(particle), TIMER_FLAG_NO_MAPCHANGE);
 }
 
-int CreatePointHurt()
-{
-	int pointHurt = CreateEntityByName("point_hurt");
-	if (pointHurt != -1)
-	{
-		DispatchKeyValue(pointHurt, "Damage", "10");
-		if (g_bL4D2)
-			DispatchKeyValue(pointHurt, "DamageType", "-2130706430");
-		DispatchSpawn(pointHurt);
-	}
-	return pointHurt;
-}
-
 float GetAutoFireDamage(int index, int team)
 {
 	float scale = g_cvAutoDamageScale.FloatValue;
@@ -776,7 +762,7 @@ float GetAutoFireDamage(int index, int team)
 	return g_cvDmgSurvivor.FloatValue * scale;
 }
 
-void DoPointHurtForInfected(int index, int victim, int attacker = 0, int team = 2)
+void ApplyAutoFireDamage(int index, int victim, int attacker, int team, const float hitPos[3])
 {
 	if (victim <= 0 || !IsValidEntity(victim))
 		return;
@@ -786,7 +772,7 @@ void DoPointHurtForInfected(int index, int victim, int attacker = 0, int team = 
 		return;
 
 	float totalDamage = fireDamage + g_fGunDamageRemainder[index];
-	float minHitDamage = (team == 2) ? 10.0 : 2.0;
+	float minHitDamage = (team == 2) ? 4.0 : 1.0;
 	if (totalDamage < minHitDamage)
 	{
 		g_fGunDamageRemainder[index] = totalDamage;
@@ -798,75 +784,7 @@ void DoPointHurtForInfected(int index, int victim, int attacker = 0, int team = 
 	if (applyDamage <= 0)
 		return;
 
-	int pointHurt = EntRefToEntIndex(g_iPointHurtRef);
-	if (pointHurt == INVALID_ENT_REFERENCE || !IsValidEntity(pointHurt))
-	{
-		pointHurt = CreatePointHurt();
-		if (pointHurt == -1)
-			return;
-		g_iPointHurtRef = EntIndexToEntRef(pointHurt);
-	}
-
-	if (HasEntProp(victim, Prop_Send, "m_vecOrigin"))
-	{
-		float victimPos[3];
-		GetEntPropVector(victim, Prop_Send, "m_vecOrigin", victimPos);
-		TeleportEntity(pointHurt, victimPos, NULL_VECTOR, NULL_VECTOR);
-	}
-
-	char oldName[64];
-	oldName[0] = '\0';
-	if (HasEntProp(victim, Prop_Data, "m_iName"))
-	{
-		GetEntPropString(victim, Prop_Data, "m_iName", oldName, sizeof(oldName));
-	}
-
-	char targetName[32];
-	FormatEx(targetName, sizeof(targetName), "l4d_machine_t%d", victim);
-	DispatchKeyValue(victim, "targetname", targetName);
-	DispatchKeyValue(pointHurt, "DamageTarget", targetName);
-
-	int type = GetEffectiveAmmoType(index);
-	if (team == 2 && victim <= MaxClients && type == 1)
-		type = 0;
-
-	if (g_bL4D2)
-	{
-		if (type == 1)
-			DispatchKeyValue(pointHurt, "DamageType", "-2130706422"); // incendiary
-		else if (type == 2)
-			DispatchKeyValue(pointHurt, "DamageType", "-2122317758"); // explosive
-		else
-			DispatchKeyValue(pointHurt, "DamageType", "-2130706430"); // bullet
-	}
-	else
-	{
-		if (team == 2 && victim <= MaxClients)
-			type = 0;
-
-		if (type == 1)
-		{
-			DispatchKeyValue(pointHurt, "DamageType", "8");
-		}
-		else if (type == 2)
-		{
-			DispatchKeyValue(pointHurt, "DamageType", "64");
-		}
-		else
-		{
-			int health = HasEntProp(victim, Prop_Data, "m_iHealth") ? GetEntProp(victim, Prop_Data, "m_iHealth") : 100;
-			if (float(health) <= float(applyDamage))
-				DispatchKeyValue(pointHurt, "DamageType", "64");
-			else
-				DispatchKeyValue(pointHurt, "DamageType", "-1073741822");
-		}
-	}
-
-	char dmgStr[16];
-	IntToString(applyDamage, dmgStr, sizeof(dmgStr));
-	DispatchKeyValue(pointHurt, "Damage", dmgStr);
-
-	int hurtAttacker = -1;
+	int hurtAttacker = 0;
 	if (attacker > 0 && attacker <= MaxClients && IsClientInGame(attacker))
 	{
 		if ((team == 2 && GetClientTeam(attacker) == 2) || (team == 3 && GetClientTeam(attacker) == 3))
@@ -874,26 +792,25 @@ void DoPointHurtForInfected(int index, int victim, int attacker = 0, int team = 
 			hurtAttacker = attacker;
 		}
 	}
-	AcceptEntityInput(pointHurt, "Hurt", hurtAttacker);
 
-	if (IsValidEntity(victim))
+	int inflictor = (hurtAttacker > 0) ? hurtAttacker : 0;
+
+	int type = GetEffectiveAmmoType(index);
+	int dmgType = DMG_BULLET;
+	if (type == 1)
 	{
-		DispatchKeyValue(victim, "targetname", oldName);
+		dmgType = DMG_BULLET | DMG_BURN;
 	}
+	else if (type == 2)
+	{
+		dmgType = DMG_BULLET | DMG_BLAST;
+	}
+
+	SDKHooks_TakeDamage(victim, inflictor, hurtAttacker, float(applyDamage), dmgType, -1, NULL_VECTOR, hitPos, false);
 }
 
 void ResetAllState(bool removeEntities)
 {
-	if (removeEntities)
-	{
-		int pointHurt = EntRefToEntIndex(g_iPointHurtRef);
-		if (pointHurt != INVALID_ENT_REFERENCE && IsValidEntity(pointHurt))
-		{
-			RemoveEntity(pointHurt);
-		}
-	}
-	g_iPointHurtRef = INVALID_ENT_REFERENCE;
-
 	if (g_hVanillaGuns != null)
 	{
 		if (removeEntities)
@@ -1599,6 +1516,11 @@ void StartCarry(int client, int gun)
 	g_fGunFireStopTime[index] = 0.0;
 	g_fGunDamageRemainder[index] = 0.0;
 	GetClientEyeAngles(client, g_fGunAimAngle[index]);
+	g_fGunAimAngle[index][0] = NormalizeAngle(g_fGunAimAngle[index][0]);
+	if (g_fGunAimAngle[index][0] > 80.0) g_fGunAimAngle[index][0] = 80.0;
+	else if (g_fGunAimAngle[index][0] < -80.0) g_fGunAimAngle[index][0] = -80.0;
+	g_fGunAimAngle[index][1] = NormalizeAngle(g_fGunAimAngle[index][1]);
+	g_fGunAimAngle[index][2] = 0.0;
 
 	SDKUnhook(gun, SDKHook_OnTakeDamagePost, OnTakeDamagePost);
 
@@ -2069,14 +1991,14 @@ void ScanAndShotEnemy(int index, float time, float interval)
 	newGunAngle[0] = gunAngle[0] + turn0;
 	if (newGunAngle[0] > 60.0) newGunAngle[0] = 60.0;
 	else if (newGunAngle[0] < -60.0) newGunAngle[0] = -60.0;
-	newGunAngle[1] = gunAngle[1] + turn1;
+	newGunAngle[1] = NormalizeAngle(gunAngle[1] + turn1);
 	newGunAngle[2] = 0.0;
 
 	DispatchKeyValueVector(gun, "Angles", newGunAngle);
 	DrawTargetLaser(index, gunPos, hitPos, g_iGunTeam[index], time);
 
 	int overheated = HasEntProp(gun, Prop_Send, "m_overheated") ? GetEntProp(gun, Prop_Send, "m_overheated") : 0;
-	if (overheated == 0 && FloatAbs(diff1) < 40.0)
+	if (overheated == 0 && FloatAbs(diff0) < 25.0 && FloatAbs(diff1) < 25.0)
 	{
 		if (time >= g_fGunFireTime[index] && g_iGunAmmo[index] > 0)
 		{
@@ -2155,9 +2077,9 @@ void ScanAndShotCarried(int index, int carrier, float time, float interval)
 	if (FloatAbs(turn1) >= FloatAbs(diff1)) turn1 = diff1;
 
 	g_fGunAimAngle[index][0] += turn0;
-	if (g_fGunAimAngle[index][0] > 60.0) g_fGunAimAngle[index][0] = 60.0;
-	else if (g_fGunAimAngle[index][0] < -60.0) g_fGunAimAngle[index][0] = -60.0;
-	g_fGunAimAngle[index][1] += turn1;
+	if (g_fGunAimAngle[index][0] > 80.0) g_fGunAimAngle[index][0] = 80.0;
+	else if (g_fGunAimAngle[index][0] < -80.0) g_fGunAimAngle[index][0] = -80.0;
+	g_fGunAimAngle[index][1] = NormalizeAngle(g_fGunAimAngle[index][1] + turn1);
 	g_fGunAimAngle[index][2] = 0.0;
 
 	float rightVec[3], muzzlePos[3];
@@ -2170,7 +2092,7 @@ void ScanAndShotCarried(int index, int carrier, float time, float interval)
 	DrawTargetLaser(index, muzzlePos, hitPos, g_iGunTeam[index], time);
 
 	int overheated = HasEntProp(gun, Prop_Send, "m_overheated") ? GetEntProp(gun, Prop_Send, "m_overheated") : 0;
-	if (overheated == 0 && FloatAbs(diff1) < 40.0)
+	if (overheated == 0 && FloatAbs(diff0) < 25.0 && FloatAbs(diff1) < 25.0)
 	{
 		if (time >= g_fGunFireTime[index] && g_iGunAmmo[index] > 0)
 		{
@@ -2316,7 +2238,16 @@ int IsEnemyVisible(int gun, int ent, const float gunPos[3], float hitPos[3], flo
 		return 0;
 
 	GetEntPropVector(ent, Prop_Send, "m_vecOrigin", hitPos);
-	hitPos[2] += 35.0;
+	if (ent <= MaxClients)
+	{
+		bool lowProfile = ((GetEntityFlags(ent) & FL_DUCKING) != 0)
+			|| (HasEntProp(ent, Prop_Send, "m_isIncapacitated") && GetEntProp(ent, Prop_Send, "m_isIncapacitated") != 0);
+		hitPos[2] += lowProfile ? 18.0 : 35.0;
+	}
+	else
+	{
+		hitPos[2] += 35.0;
+	}
 
 	SubtractVectors(hitPos, gunPos, angle);
 	GetVectorAngles(angle, angle);
@@ -2375,7 +2306,7 @@ void Shot(int client, int index, int gun, int team, const float tracePos[3], con
 	GetAngleVectors(shotAngle, temp, NULL_VECTOR, NULL_VECTOR);
 	NormalizeVector(temp, temp);
 
-	float acc = 0.020;
+	float acc = 0.008;
 	temp[0] += GetRandomFloat(-1.0, 1.0) * acc;
 	temp[1] += GetRandomFloat(-1.0, 1.0) * acc;
 	temp[2] += GetRandomFloat(-1.0, 1.0) * acc;
@@ -2426,7 +2357,7 @@ void Shot(int client, int index, int gun, int team, const float tracePos[3], con
 		if (enemy > 0)
 		{
 			int attacker = (client > 0 && client <= MaxClients && IsClientInGame(client) && IsPlayerAlive(client)) ? client : 0;
-			DoPointHurtForInfected(index, enemy, attacker, team);
+			ApplyAutoFireDamage(index, enemy, attacker, team, hitPos);
 
 			float direction[3];
 			GetAngleVectors(ang, direction, NULL_VECTOR, NULL_VECTOR);
@@ -2468,18 +2399,16 @@ void Shot(int client, int index, int gun, int team, const float tracePos[3], con
 	delete trace;
 }
 
+float NormalizeAngle(float angle)
+{
+	while (angle > 180.0) angle -= 360.0;
+	while (angle < -180.0) angle += 360.0;
+	return angle;
+}
+
 float AngleDiff(float a, float b)
 {
-	float d = a - b;
-	if (a >= b)
-	{
-		if (d >= 180.0) d -= 360.0;
-	}
-	else
-	{
-		if (d <= -180.0) d += 360.0;
-	}
-	return d;
+	return NormalizeAngle(a - b);
 }
 
 float Sign(float v)
