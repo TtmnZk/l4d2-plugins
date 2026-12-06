@@ -115,7 +115,7 @@ public Plugin myinfo =
 	name = "Machine",
 	author = "Pan Xiaohai (SM 1.12+ adapted)",
 	description = "Intelligent Machine Gun for L4D & L4D2",
-	version = "1.20",
+	version = "1.21",
 	url = "https://forums.alliedmods.net/showthread.php?p=1531345"
 };
 
@@ -507,7 +507,7 @@ public Action Cmd_DebugMode(int client, int args)
 {
 	g_bDebugMode = !g_bDebugMode;
 	g_fLastDebugPrint = 0.0;
-	ReplyToCommand(client, "[l4d_machine v1.20] Debug: %s (guns=%d, enable=%d, mode=%d, scale=%.3f, dmgInf=%.1f, dmgSurv=%.1f)",
+	ReplyToCommand(client, "[l4d_machine v1.21] Debug: %s (guns=%d, enable=%d, mode=%d, scale=%.3f, dmgInf=%.1f, dmgSurv=%.1f)",
 		g_bDebugMode ? "ON" : "OFF", g_iMachineCount, g_cvEnable.IntValue, g_cvDamageMode.IntValue,
 		g_cvAutoDamageScale.FloatValue, g_cvDmgInfected.FloatValue, g_cvDmgSurvivor.FloatValue);
 
@@ -1283,6 +1283,24 @@ void RemoveMachine(int index)
 		g_iMachineCount = 0;
 }
 
+void SetGunGroundTransform(int gun, const float origin[3], const float angles[3])
+{
+	float cleanAng[3];
+	cleanAng[0] = 0.0;
+	cleanAng[1] = NormalizeAngle(angles[1]);
+	cleanAng[2] = 0.0;
+
+	TeleportEntity(gun, origin, cleanAng, NULL_VECTOR);
+	if (HasEntProp(gun, Prop_Send, "m_initialAngles"))
+	{
+		SetEntPropVector(gun, Prop_Send, "m_initialAngles", cleanAng);
+	}
+	if (HasEntProp(gun, Prop_Data, "m_initialAngles"))
+	{
+		SetEntPropVector(gun, Prop_Data, "m_initialAngles", cleanAng);
+	}
+}
+
 int SpawnGunEntity(int client, int type, bool smart, int index = -1)
 {
 	int gun = -1;
@@ -1322,22 +1340,26 @@ int SpawnGunEntity(int client, int type, bool smart, int index = -1)
 	if (gun == -1)
 		return -1;
 
-	DispatchKeyValue(gun, "MaxYaw", "90.0");
-	DispatchKeyValue(gun, "MaxPitch", "40.0");
-	DispatchKeyValue(gun, "MinPitch", "-30.0");
-	DispatchSpawn(gun);
-
 	float vecOrigin[3], vecAngles[3], vecDirection[3];
 	GetClientAbsOrigin(client, vecOrigin);
 	GetClientEyeAngles(client, vecAngles);
+	vecAngles[0] = 0.0;
+	vecAngles[1] = NormalizeAngle(vecAngles[1]);
+	vecAngles[2] = 0.0;
 	GetAngleVectors(vecAngles, vecDirection, NULL_VECTOR, NULL_VECTOR);
 	vecOrigin[0] += vecDirection[0] * 45.0;
 	vecOrigin[1] += vecDirection[1] * 45.0;
-	vecOrigin[2] += vecDirection[2] * 1.0;
-	vecAngles[0] = 0.0;
-	vecAngles[2] = 0.0;
-	DispatchKeyValueVector(gun, "Angles", vecAngles);
-	TeleportEntity(gun, vecOrigin, NULL_VECTOR, NULL_VECTOR);
+
+	DispatchKeyValue(gun, "MaxYaw", "90.0");
+	DispatchKeyValue(gun, "MaxPitch", "40.0");
+	DispatchKeyValue(gun, "MinPitch", "-30.0");
+	DispatchKeyValue(gun, "solid", "6");
+	DispatchKeyValueVector(gun, "origin", vecOrigin);
+	DispatchKeyValueVector(gun, "angles", vecAngles);
+	TeleportEntity(gun, vecOrigin, vecAngles, NULL_VECTOR);
+	DispatchSpawn(gun);
+	ActivateEntity(gun);
+	SetGunGroundTransform(gun, vecOrigin, vecAngles);
 
 	if (smart && index >= 0)
 	{
@@ -1466,12 +1488,7 @@ void DropMiniGunToGround(int gun, const float origin[3], const float angles[3])
 	}
 	delete trace;
 
-	float vecAngles[3];
-	CopyVector(angles, vecAngles);
-	vecAngles[0] = 0.0;
-	vecAngles[2] = 0.0;
-	DispatchKeyValueVector(gun, "Angles", vecAngles);
-	TeleportEntity(gun, dropOrigin, NULL_VECTOR, NULL_VECTOR);
+	SetGunGroundTransform(gun, dropOrigin, angles);
 }
 
 int FindVanillaGunIndex(int gun)
@@ -1499,16 +1516,14 @@ void PutMiniGun(int gun, const float origin[3], const float angles[3])
 {
 	float vecOrigin[3], vecAngles[3], vecDirection[3];
 	CopyVector(origin, vecOrigin);
-	CopyVector(angles, vecAngles);
+	vecAngles[0] = 0.0;
+	vecAngles[1] = NormalizeAngle(angles[1]);
+	vecAngles[2] = 0.0;
 
 	GetAngleVectors(vecAngles, vecDirection, NULL_VECTOR, NULL_VECTOR);
 	vecOrigin[0] += vecDirection[0] * 45.0;
 	vecOrigin[1] += vecDirection[1] * 45.0;
-	vecOrigin[2] += vecDirection[2] * 1.0;
-	vecAngles[0] = 0.0;
-	vecAngles[2] = 0.0;
-	DispatchKeyValueVector(gun, "Angles", vecAngles);
-	TeleportEntity(gun, vecOrigin, NULL_VECTOR, NULL_VECTOR);
+	SetGunGroundTransform(gun, vecOrigin, vecAngles);
 }
 
 int FindGunIndex(int gun)
