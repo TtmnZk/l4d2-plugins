@@ -12,6 +12,7 @@ DIST_DIR = ROOT_DIR / "dist"
 
 MACHINE_DIR = PLUGINS_DIR / "l4d_machine"
 VOICE_DIR = PLUGINS_DIR / "l4d2_voice_audio"
+WHEELCHAIR_DIR = PLUGINS_DIR / "l4d2_wheelchair"
 VOICE_ADDONS = VOICE_DIR / "sourcemod" / "addons"
 
 
@@ -38,10 +39,13 @@ def build_bundle_zip(filename: str, exclude_suffixes: tuple[str, ...] = ()) -> P
     with zipfile.ZipFile(out_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
         add_tree(zf, MACHINE_DIR / "addons", "addons", exclude_suffixes)
         add_tree(zf, MACHINE_DIR / "cfg", "cfg", exclude_suffixes)
+        add_tree(zf, WHEELCHAIR_DIR / "addons", "addons", exclude_suffixes)
+        add_tree(zf, WHEELCHAIR_DIR / "cfg", "cfg", exclude_suffixes)
         add_tree(zf, VOICE_ADDONS, "addons", exclude_suffixes)
         add_file(zf, ROOT_DIR / "README.md", "README.md")
         add_file(zf, MACHINE_DIR / "README.md", "docs/l4d_machine-README.md")
         add_file(zf, VOICE_DIR / "README.md", "docs/l4d2_voice_audio-README.md")
+        add_file(zf, WHEELCHAIR_DIR / "README.md", "docs/l4d2_wheelchair-README.md")
     return out_path
 
 
@@ -60,6 +64,13 @@ def build_voice_zip(filename: str) -> Path:
     return out_path
 
 
+def build_wheelchair_zip(filename: str) -> Path:
+    out_path = DIST_DIR / filename
+    with zipfile.ZipFile(out_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+        add_tree(zf, WHEELCHAIR_DIR)
+    return out_path
+
+
 def main() -> None:
     DIST_DIR.mkdir(parents=True, exist_ok=True)
     outputs = [
@@ -68,6 +79,7 @@ def main() -> None:
         build_bundle_zip("l4d2-plugins-windows.zip", exclude_suffixes=(".so",)),
         build_machine_zip("l4d_machine-v1.21.zip"),
         build_voice_zip("l4d2_voice_audio-all.zip"),
+        build_wheelchair_zip("l4d2_wheelchair-v1.0.5.zip"),
     ]
     for p in outputs:
         print(f"Created {p} ({p.stat().st_size} bytes)")

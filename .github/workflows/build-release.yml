@@ -30,7 +30,7 @@ jobs:
           chmod +x plugins/l4d2_voice_audio/scripts/build_linux.sh
           ./plugins/l4d2_voice_audio/scripts/build_linux.sh
 
-      - name: Compile l4d_machine.sp with SourceMod 1.12
+      - name: Compile l4d_machine.sp and l4d2_wheelchair.sp with SourceMod 1.12
         run: |
           SM_ARCHIVE="$(curl -fsSL https://sm.alliedmods.net/smdrop/1.12/sourcemod-latest-linux)"
           mkdir -p /tmp/sm112
@@ -40,6 +40,10 @@ jobs:
             plugins/l4d_machine/addons/sourcemod/scripting/l4d_machine.sp \
             -i /tmp/sm112/addons/sourcemod/scripting/include \
             -o plugins/l4d_machine/addons/sourcemod/plugins/l4d_machine.smx
+          /tmp/sm112/addons/sourcemod/scripting/spcomp64 \
+            plugins/l4d2_wheelchair/addons/sourcemod/scripting/l4d2_wheelchair.sp \
+            -i /tmp/sm112/addons/sourcemod/scripting/include \
+            -o plugins/l4d2_wheelchair/addons/sourcemod/plugins/l4d2_wheelchair.smx
 
       - name: Upload Linux binaries
         uses: actions/upload-artifact@v4
@@ -49,6 +53,7 @@ jobs:
             plugins/l4d2_voice_audio/sourcemod/addons/sourcemod/extensions/voice_audio.ext.2.l4d2.so
             plugins/l4d2_voice_audio/sourcemod/addons/sourcemod/plugins/l4d2_voice_audio.smx
             plugins/l4d_machine/addons/sourcemod/plugins/l4d_machine.smx
+            plugins/l4d2_wheelchair/addons/sourcemod/plugins/l4d2_wheelchair.smx
 
   build-windows:
     runs-on: windows-2022
