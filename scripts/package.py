@@ -79,7 +79,7 @@ def main() -> None:
         build_bundle_zip("l4d2-plugins-windows.zip", exclude_suffixes=(".so",)),
         build_machine_zip("l4d_machine-v1.21.zip"),
         build_voice_zip("l4d2_voice_audio-all.zip"),
-        build_wheelchair_zip("l4d2_wheelchair-v1.0.5.zip"),
+        build_wheelchair_zip("l4d2_wheelchair-v1.1.0.zip"),
     ]
     for p in outputs:
         print(f"Created {p} ({p.stat().st_size} bytes)")

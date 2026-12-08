@@ -10,7 +10,7 @@
 | :--- | :---: | :--- | :--- | :--- |
 | `plugins/l4d_machine` | **v1.21** | Linux & Windows (SM 1.12+) | **智能机枪（魔改适配版）**：特感 5% / Tank 20% 背负自瞄加特林机枪掉落（机身涂装+顶部核心光点+开火时枪口红色红外激光，掉落时高亮描边、背起时无轮廓）；`!machine`/`!mg` 无限刷原版机枪 | [l4d_machine 说明文档](plugins/l4d_machine/README.md) |
 | `plugins/l4d2_voice_audio` | **1.0** | Linux 32-bit (`.so`) & Windows 32-bit (`.dll`) | **连麦语音点歌（完整项目源码 + 扩展）**：包含 C++ 扩展源码、`Dockerfile.linux`、构建脚本与 SourceMod 插件，支持网易云 / osu! / Bilibili / 直链，客户端零下载 | [l4d2_voice_audio 说明文档](plugins/l4d2_voice_audio/README.md) |
-| `plugins/l4d2_wheelchair` | **v1.0.5** | Linux & Windows (SM 1.12+) | **电动轮椅载具（零下载）**：原版轮椅模型驾驶，第一人称持枪+准星绑定转向+队友视角原版坐姿替身，常规 `338`/氮气 `468`（扎针 `1.3x`/`1.8x`）、`Space` 移动/冲刺弹跳、`F` 大灯、中键鸣笛、高速撞击碾压、安全屋每名生还者独立 `10%` 刷新（最多 2 辆） | [l4d2_wheelchair 说明文档](plugins/l4d2_wheelchair/README.md) |
+| `plugins/l4d2_wheelchair` | **v1.1.0** | Linux & Windows (SM 1.12+) | **电动轮椅载具（零下载）**：原版轮椅模型驾驶，原生预测零卡顿第一人称持枪+准星绑定转向+原版坐姿替身（第一人称隐藏无遮挡、第三人称与队友视角自动可见），常规 `338`/轻按 `Shift` 氮气 `468`（扎针 `1.3x`/`1.8x`）、`Space` 跳跃、`F` 大灯、中键鸣笛、高速撞击碾压、安全屋每名生还者独立 `10%` 刷新（最多 2 辆） | [l4d2_wheelchair 说明文档](plugins/l4d2_wheelchair/README.md) |
 
 ---
 
@@ -25,7 +25,7 @@
 | `l4d2-plugins-windows.zip` | 全部插件（仅含 Windows `.dll`） | Windows 专用服 / 本地服 |
 | `l4d_machine-v1.21.zip` | 仅智能机枪插件（`.smx` + `.sp` + `.cfg`） | 单独安装/升级智能机枪 |
 | `l4d2_voice_audio-all.zip` | 仅连麦语音点歌插件（双平台扩展） | 单独安装语音点歌 |
-| `l4d2_wheelchair-v1.0.5.zip` | 仅电动轮椅载具插件（`.smx` + `.sp` + `.cfg`） | 单独安装/升级电动轮椅 |
+| `l4d2_wheelchair-v1.1.0.zip` | 仅电动轮椅载具插件（`.smx` + `.sp` + `.cfg`） | 单独安装/升级电动轮椅 |
 
 ### 部署后检查
 
@@ -40,7 +40,7 @@
    ```text
    sm plugins list
    ```
-   确认列表中出现 `Machine`（`1.21`）、`L4D2 Voice Audio` 和 `[L4D2] Electric Wheelchair`（`1.0.5`）即表示安装成功。
+   确认列表中出现 `Machine`（`1.21`）、`L4D2 Voice Audio` 和 `[L4D2] Electric Wheelchair`（`1.1.0`）即表示安装成功。
 
 ---
 
@@ -68,7 +68,7 @@
 - `!wc` / `!wheelchair` / `!bike` / `!car`：在前方召唤一辆电动轮椅（安全屋开局每名生还者独立 10% 概率刷新，最多 2 辆）
 - `!rmwc` / `!delwc`：移除准星指向或自己召唤的轮椅
 - `!wcpose <0~4>`：实时切换队友视角下的轮椅坐姿动作（`1`=靠坐举枪、`2`=靠坐休闲、`3`=小黑屋蜷坐、`4`=半蹲持枪、`0`=关闭）
-- **驾驶操控**：`E` 上下车、**第一人称持枪 + 鼠标控制车头朝向**、`W/S` 前进加速/倒车、`A/D` 侧向漂移、`Shift` 氮气冲刺、`Space` 跳跃（静止/移动/冲刺均可跳）、`F` 车头大灯、中键鸣笛
+- **驾驶操控**：`E` 上下车、**第一人称满帧持枪 + 鼠标控制车头朝向**、`WASD` 丝滑行驶、**轻按 `Shift` 开关氮气冲刺**、`Space` 跳跃（静止/移动/冲刺均可跳）、`F` 车头大灯、中键鸣笛
 
 ---
 

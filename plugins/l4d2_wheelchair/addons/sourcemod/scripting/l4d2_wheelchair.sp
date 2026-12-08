@@ -8,7 +8,7 @@
 // Optional native from left4dhooks for authentic Special Infected stagger on ram
 native void L4D_StaggerPlayer(int target, int source_ent, float vecSource[3]);
 
-#define PLUGIN_VERSION "1.0.5"
+#define PLUGIN_VERSION "1.1.0"
 #define MAX_WHEELCHAIRS 32
 
 #define MODEL_WHEELCHAIR "models/props_unique/wheelchair01.mdl"
@@ -44,13 +44,13 @@ enum struct Wheelchair
 	float yaw;
 	float pitch;
 	float roll;
-	float vel[2];
+	float moveScale;
 	float nitro;
 	float health;
 	float maxHealth;
 	bool headlightOn;
 	bool motorSoundPlaying;
-	bool wasBoosting;
+	bool nitroActive;
 	float lastMotorUpdate;
 	float lastSparkTime;
 	float lastRamCheck;
@@ -63,19 +63,18 @@ Wheelchair g_Wheelchairs[MAX_WHEELCHAIRS];
 int g_iClientVeh[MAXPLAYERS + 1];
 float g_fLastSpawnTime[MAXPLAYERS + 1];
 float g_fLastHornTime[MAXPLAYERS + 1];
-float g_fNextJumpTime[MAXPLAYERS + 1];
 bool g_bWasAirborne[MAXPLAYERS + 1];
 bool g_bRiderHidden[MAXPLAYERS + 1];
-float g_fSavedMaxSpeed[MAXPLAYERS + 1];
+bool g_bModifiedMoveScale[MAXPLAYERS + 1];
+bool g_bClientThirdPersonShoulder[MAXPLAYERS + 1];
+float g_fNextCamQueryTime[MAXPLAYERS + 1];
 
-// Driving & displacement tracking across OnPlayerRunCmd -> OnPlayerRunCmdPost
+// Input edge tracking & visual lean across OnPlayerRunCmd -> OnPlayerRunCmdPost
 float g_fInSteer[MAXPLAYERS + 1];
-bool g_bWasBoosting[MAXPLAYERS + 1];
-float g_fExpectedSpeed[MAXPLAYERS + 1];
-float g_fStepDt[MAXPLAYERS + 1];
-float g_fPrevOrigin[MAXPLAYERS + 1][3];
 bool g_bPrevUse[MAXPLAYERS + 1];
 bool g_bPrevZoom[MAXPLAYERS + 1];
+bool g_bPrevSpeed[MAXPLAYERS + 1];
+bool g_bPrevJump[MAXPLAYERS + 1];
 float g_fLastRunCmdTime[MAXPLAYERS + 1];
 
 float g_fEntityRamCooldown[2049];
@@ -93,15 +92,9 @@ ConVar g_cvAutoSpawnCount;
 ConVar g_cvAutoSpawnChance;
 
 ConVar g_cvMaxSpeed;
-ConVar g_cvReverseSpeed;
 ConVar g_cvBoostSpeed;
 ConVar g_cvAccel;
 ConVar g_cvBrake;
-ConVar g_cvFriction;
-ConVar g_cvStrafeScale;
-ConVar g_cvGrip;
-ConVar g_cvJumpForce;
-ConVar g_cvJumpCooldown;
 
 ConVar g_cvBoostDrain;
 ConVar g_cvBoostRegen;
@@ -121,6 +114,7 @@ ConVar g_cvSeatPose;
 ConVar g_cvSeatZOffset;
 ConVar g_cvSeatFwdOffset;
 ConVar g_cvSeatYawOffset;
+ConVar g_cvSeatSelfVisible;
 
 public Plugin myinfo =
 {
@@ -156,16 +150,10 @@ public void OnPluginStart()
 	g_cvAutoSpawnCount     = CreateConVar("l4d2_wheelchair_autospawn_count", "2", "Max wheelchairs that can auto-spawn in the safe room per round (0-8)", FCVAR_NONE, true, 0.0, true, 8.0);
 	g_cvAutoSpawnChance    = CreateConVar("l4d2_wheelchair_autospawn_chance", "10.0", "Per-survivor independent chance (0-100%) to spawn a wheelchair in the safe room each round", FCVAR_NONE, true, 0.0, true, 100.0);
 
-	g_cvMaxSpeed           = CreateConVar("l4d2_wheelchair_max_speed", "338.0", "Normal top forward speed (units/sec)", FCVAR_NONE, true, 150.0, true, 950.0);
-	g_cvReverseSpeed       = CreateConVar("l4d2_wheelchair_reverse_speed", "190.0", "Top reverse speed (units/sec)", FCVAR_NONE, true, 80.0, true, 600.0);
-	g_cvBoostSpeed         = CreateConVar("l4d2_wheelchair_boost_speed", "468.0", "Shift nitro boost top speed (units/sec)", FCVAR_NONE, true, 220.0, true, 950.0);
-	g_cvAccel              = CreateConVar("l4d2_wheelchair_accel", "720.0", "Forward acceleration (units/sec^2)", FCVAR_NONE, true, 100.0, true, 2500.0);
-	g_cvBrake              = CreateConVar("l4d2_wheelchair_brake", "960.0", "Braking deceleration (units/sec^2)", FCVAR_NONE, true, 100.0, true, 3000.0);
-	g_cvFriction           = CreateConVar("l4d2_wheelchair_friction", "320.0", "Coasting deceleration (units/sec^2)", FCVAR_NONE, true, 20.0, true, 1500.0);
-	g_cvStrafeScale        = CreateConVar("l4d2_wheelchair_strafe_scale", "0.70", "Lateral A/D strafe speed ratio relative to top speed (0.0-1.0)", FCVAR_NONE, true, 0.0, true, 1.0);
-	g_cvGrip               = CreateConVar("l4d2_wheelchair_grip", "6.0", "Lateral grip (lower = more drift on turns)", FCVAR_NONE, true, 1.0, true, 20.0);
-	g_cvJumpForce          = CreateConVar("l4d2_wheelchair_jump_force", "320.0", "Jump upward velocity (Space)", FCVAR_NONE, true, 120.0, true, 800.0);
-	g_cvJumpCooldown       = CreateConVar("l4d2_wheelchair_jump_cooldown", "1.0", "Cooldown between jumps in seconds", FCVAR_NONE, true, 0.2, true, 10.0);
+	g_cvMaxSpeed           = CreateConVar("l4d2_wheelchair_max_speed", "338.0", "Normal top driving speed (units/sec)", FCVAR_NONE, true, 150.0, true, 770.0);
+	g_cvBoostSpeed         = CreateConVar("l4d2_wheelchair_boost_speed", "468.0", "Nitro boost top driving speed (units/sec)", FCVAR_NONE, true, 220.0, true, 770.0);
+	g_cvAccel              = CreateConVar("l4d2_wheelchair_accel", "720.0", "Speed ramp-up rate (units/sec^2)", FCVAR_NONE, true, 100.0, true, 2500.0);
+	g_cvBrake              = CreateConVar("l4d2_wheelchair_brake", "960.0", "Speed ramp-down rate (units/sec^2)", FCVAR_NONE, true, 100.0, true, 3000.0);
 
 	g_cvBoostDrain         = CreateConVar("l4d2_wheelchair_boost_drain", "32.0", "Nitro drain per second while boosting", FCVAR_NONE, true, 1.0, true, 100.0);
 	g_cvBoostRegen         = CreateConVar("l4d2_wheelchair_boost_regen", "18.0", "Nitro regeneration per second when not boosting", FCVAR_NONE, true, 1.0, true, 100.0);
@@ -185,6 +173,7 @@ public void OnPluginStart()
 	g_cvSeatZOffset        = CreateConVar("l4d2_wheelchair_seat_z", "18.0", "Seated clone vertical Z offset to match wheelchair cushion", FCVAR_NONE, true, -32.0, true, 48.0);
 	g_cvSeatFwdOffset      = CreateConVar("l4d2_wheelchair_seat_fwd", "2.0", "Seated clone forward offset relative to wheelchair", FCVAR_NONE, true, -32.0, true, 32.0);
 	g_cvSeatYawOffset      = CreateConVar("l4d2_wheelchair_seat_yaw", "0.0", "Seated clone yaw offset in degrees", FCVAR_NONE, true, -180.0, true, 180.0);
+	g_cvSeatSelfVisible    = CreateConVar("l4d2_wheelchair_seat_self_visible", "0", "Show seated clone to driver (0=auto-detect third-person, 1=always show)", FCVAR_NONE, true, 0.0, true, 1.0);
 
 	AutoExecConfig(true, "l4d2_wheelchair");
 
@@ -265,6 +254,7 @@ public void OnPluginEnd()
 	for (int i = 1; i <= MaxClients; i++)
 	{
 		RestoreRiderVisibility(i);
+		RestoreClientMoveScale(i);
 	}
 }
 
@@ -282,7 +272,7 @@ public void OnClientDisconnect(int client)
 		DismountWheelchair(client, false, true);
 	}
 	RestoreRiderVisibility(client);
-	ClearClientBaseVelocity(client);
+	RestoreClientMoveScale(client);
 	ResetClientState(client);
 }
 
@@ -324,19 +314,16 @@ void ResetClientState(int client)
 	g_iClientVeh[client] = -1;
 	g_fLastSpawnTime[client] = 0.0;
 	g_fLastHornTime[client] = 0.0;
-	g_fNextJumpTime[client] = 0.0;
 	g_bWasAirborne[client] = false;
 	g_bRiderHidden[client] = false;
-	g_fSavedMaxSpeed[client] = 220.0;
+	g_bModifiedMoveScale[client] = false;
+	g_bClientThirdPersonShoulder[client] = false;
+	g_fNextCamQueryTime[client] = 0.0;
 	g_fInSteer[client] = 0.0;
-	g_bWasBoosting[client] = false;
-	g_fExpectedSpeed[client] = 0.0;
-	g_fStepDt[client] = 0.015;
-	g_fPrevOrigin[client][0] = 0.0;
-	g_fPrevOrigin[client][1] = 0.0;
-	g_fPrevOrigin[client][2] = 0.0;
 	g_bPrevUse[client] = false;
 	g_bPrevZoom[client] = false;
+	g_bPrevSpeed[client] = false;
+	g_bPrevJump[client] = false;
 	g_fLastRunCmdTime[client] = 0.0;
 }
 
@@ -354,14 +341,13 @@ void ClearWheelchairSlot(int slot)
 	g_Wheelchairs[slot].yaw = 0.0;
 	g_Wheelchairs[slot].pitch = 0.0;
 	g_Wheelchairs[slot].roll = 0.0;
-	g_Wheelchairs[slot].vel[0] = 0.0;
-	g_Wheelchairs[slot].vel[1] = 0.0;
+	g_Wheelchairs[slot].moveScale = 1.0;
 	g_Wheelchairs[slot].nitro = 100.0;
 	g_Wheelchairs[slot].health = 300.0;
 	g_Wheelchairs[slot].maxHealth = 300.0;
 	g_Wheelchairs[slot].headlightOn = false;
 	g_Wheelchairs[slot].motorSoundPlaying = false;
-	g_Wheelchairs[slot].wasBoosting = false;
+	g_Wheelchairs[slot].nitroActive = false;
 	g_Wheelchairs[slot].lastMotorUpdate = 0.0;
 	g_Wheelchairs[slot].lastSparkTime = 0.0;
 	g_Wheelchairs[slot].lastRamCheck = 0.0;
@@ -752,8 +738,8 @@ public Action Cmd_Help(int client, int args)
 	if (client <= 0 || !IsClientInGame(client))
 		return Plugin_Handled;
 
-	PrintToChat(client, "\x04[电动轮椅 操作说明]\x01 \x03E\x01: 上下车 | \x03鼠标\x01: 车头转向 | \x03W/S\x01: 前进/倒车 | \x03A/D\x01: 侧移漂移");
-	PrintToChat(client, "\x04[电动轮椅 按键功能]\x01 \x03Shift\x01: 氮气冲刺 | \x03Space\x01: 电动跳跃(移动/冲刺可用) | \x03F\x01: 车灯 | \x03中键\x01: 鸣笛");
+	PrintToChat(client, "\x04[电动轮椅 操作说明]\x01 \x03E\x01: 上下车 | \x03鼠标\x01: 车头转向 | \x03WASD\x01: 丝滑行驶 | \x03轻按Shift\x01: 开关氮气冲刺");
+	PrintToChat(client, "\x04[电动轮椅 按键功能]\x01 \x03Space\x01: 跳跃(移动/冲刺可用) | \x03F\x01: 车灯 | \x03中键\x01: 鸣笛");
 	PrintToChat(client, "\x04[电动轮椅 聊天指令]\x01 \x03!wc\x01 召唤 | \x03!rmwc\x01 移除 | \x03!wclight\x01 车灯 | \x03!horn\x01 鸣笛 | \x03!wcpose <0~4>\x01 换坐姿");
 	return Plugin_Handled;
 }
@@ -827,6 +813,7 @@ void DestroyWheelchair(int slot, bool explode)
 	if (driver > 0 && driver <= MaxClients)
 	{
 		RestoreRiderVisibility(driver);
+		RestoreClientMoveScale(driver);
 	}
 
 	int ent = EntRefToEntIndex(g_Wheelchairs[slot].entRef);
@@ -1013,11 +1000,10 @@ bool MountWheelchair(int client, int slot)
 
 	g_Wheelchairs[slot].driver = client;
 	g_Wheelchairs[slot].yaw = NormalizeAngle(eyeAng[1]);
-	g_Wheelchairs[slot].vel[0] = 0.0;
-	g_Wheelchairs[slot].vel[1] = 0.0;
+	g_Wheelchairs[slot].moveScale = 1.0;
 	g_Wheelchairs[slot].pitch = 0.0;
 	g_Wheelchairs[slot].roll = 0.0;
-	g_Wheelchairs[slot].wasBoosting = false;
+	g_Wheelchairs[slot].nitroActive = false;
 	g_Wheelchairs[slot].mountTime = GetGameTime();
 	g_Wheelchairs[slot].lastHudUpdate = 0.0;
 	g_Wheelchairs[slot].lastMotorUpdate = 0.0;
@@ -1030,16 +1016,20 @@ bool MountWheelchair(int client, int slot)
 
 	g_iClientVeh[client] = slot;
 	g_bWasAirborne[client] = false;
-	g_bWasBoosting[client] = false;
-	g_fExpectedSpeed[client] = 0.0;
+	g_bPrevSpeed[client] = false;
+	g_bPrevJump[client] = false;
 	g_fLastRunCmdTime[client] = GetGameTime();
 
 	float zeroVel[3] = { 0.0, 0.0, 0.0 };
-	ClearClientBaseVelocity(client);
+	RestoreClientMoveScale(client);
 	TeleportEntity(client, destPos, NULL_VECTOR, zeroVel);
-	GetClientAbsOrigin(client, g_fPrevOrigin[client]);
 
 	ForceFirstPersonView(client);
+	if (!IsFakeClient(client))
+	{
+		g_fNextCamQueryTime[client] = GetGameTime() + 0.4;
+		QueryClientConVar(client, "c_thirdpersonshoulder", OnQueryThirdPersonShoulder);
+	}
 
 	EmitSoundToAll(SOUND_MOUNT, ent, SNDCHAN_AUTO, SNDLEVEL_NORMAL, SND_NOFLAGS, 0.65);
 	StartMotorSound(slot, ent);
@@ -1047,7 +1037,7 @@ bool MountWheelchair(int client, int slot)
 	CreateRiderDummy(slot, client);
 	SyncWheelchairVisual(slot, client, 0.0, 0.0);
 
-	PrintToChat(client, "\x04[电动轮椅]\x01 已通电启动(第一人称持枪)！\x03鼠标\x01 转向 | \x03WASD\x01 驾驶 | \x03Shift\x01 氮气 | \x03Space\x01 跳跃 | \x03F\x01 车灯 | \x03中键\x01 鸣笛 | \x03E\x01 下车");
+	PrintToChat(client, "\x04[电动轮椅]\x01 已通电启动！\x03鼠标\x01 转向 | \x03WASD\x01 丝滑驾驶 | \x03轻按Shift\x01 开关氮气 | \x03Space\x01 跳跃 | \x03F\x01 车灯 | \x03中键\x01 鸣笛 | \x03E\x01 下车");
 	return true;
 }
 
@@ -1060,6 +1050,7 @@ void DismountWheelchair(int client, bool preserveExternalView, bool silent)
 	if (slot < 0 || slot >= MAX_WHEELCHAIRS)
 	{
 		RestoreRiderVisibility(client);
+		RestoreClientMoveScale(client);
 		g_iClientVeh[client] = -1;
 		return;
 	}
@@ -1068,11 +1059,10 @@ void DismountWheelchair(int client, bool preserveExternalView, bool silent)
 	StopMotorSound(slot, ent, client);
 	KillRiderDummy(slot);
 	RestoreRiderVisibility(client);
+	RestoreClientMoveScale(client);
 
 	if (IsClientInGame(client))
 	{
-		ClearClientBaseVelocity(client);
-
 		if (!preserveExternalView)
 		{
 			ForceFirstPersonView(client);
@@ -1125,14 +1115,13 @@ void DismountWheelchair(int client, bool preserveExternalView, bool silent)
 	}
 
 	g_Wheelchairs[slot].driver = 0;
-	g_Wheelchairs[slot].vel[0] = 0.0;
-	g_Wheelchairs[slot].vel[1] = 0.0;
-	g_Wheelchairs[slot].wasBoosting = false;
+	g_Wheelchairs[slot].moveScale = 1.0;
+	g_Wheelchairs[slot].nitroActive = false;
 	g_iClientVeh[client] = -1;
 }
 
 // -----------------------------------------------------------------------------
-// Input & Physics Loop
+// Input & Native-Predicted Smooth Movement Loop
 // -----------------------------------------------------------------------------
 
 public Action OnPlayerRunCmd(int client, int &buttons, int &impulse, float vel[3], float angles[3], int &weapon, int &subtype, int &cmdnum, int &tickcount, int &seed, int mouse[2])
@@ -1147,6 +1136,14 @@ public Action OnPlayerRunCmd(int client, int &buttons, int &impulse, float vel[3
 	bool zoomDown = (buttons & IN_ZOOM) != 0;
 	bool zoomPressed = (zoomDown && !g_bPrevZoom[client]);
 	g_bPrevZoom[client] = zoomDown;
+
+	bool speedDown = (buttons & IN_SPEED) != 0;
+	bool speedPressed = (speedDown && !g_bPrevSpeed[client]);
+	g_bPrevSpeed[client] = speedDown;
+
+	bool jumpDown = (buttons & IN_JUMP) != 0;
+	bool jumpPressed = (jumpDown && !g_bPrevJump[client]);
+	g_bPrevJump[client] = jumpDown;
 
 	int slot = g_iClientVeh[client];
 	if (slot < 0)
@@ -1180,8 +1177,6 @@ public Action OnPlayerRunCmd(int client, int &buttons, int &impulse, float vel[3
 		return Plugin_Continue;
 	}
 
-	ForceFirstPersonView(client);
-
 	if (zoomPressed)
 	{
 		TriggerHorn(client, slot);
@@ -1195,254 +1190,40 @@ public Action OnPlayerRunCmd(int client, int &buttons, int &impulse, float vel[3
 		changed = true;
 	}
 
-	float dt = now - g_fLastRunCmdTime[client];
-	if (dt <= 0.0 || dt > 0.1)
+	// Tap Shift to toggle nitro boost (prevents client slow-walk prediction stutter)
+	if (speedPressed)
 	{
-		dt = 0.015;
+		if (g_Wheelchairs[slot].nitroActive)
+		{
+			g_Wheelchairs[slot].nitroActive = false;
+		}
+		else if (g_Wheelchairs[slot].nitro >= 10.0)
+		{
+			g_Wheelchairs[slot].nitroActive = true;
+			EmitSoundToAll(SOUND_BOOST, vehEnt, SNDCHAN_AUTO, SNDLEVEL_NORMAL, SND_NOFLAGS, 0.45);
+		}
 	}
-	g_fLastRunCmdTime[client] = now;
-	g_fStepDt[client] = dt;
 
-	GetClientAbsOrigin(client, g_fPrevOrigin[client]);
+	// Play jump hydraulic sound on native takeoff
+	if (jumpPressed && (GetEntityFlags(client) & FL_ONGROUND) != 0)
+	{
+		EmitSoundToAll(SOUND_JUMP, vehEnt, SNDCHAN_AUTO, SNDLEVEL_NORMAL, SND_NOFLAGS, 0.5);
+	}
+
+	// Strip only zoom & walk-slowdown; keep WASD, Jump, Attack, Reload untouched for 100% smooth prediction
+	if (buttons & (IN_ZOOM | IN_SPEED))
+	{
+		buttons &= ~(IN_ZOOM | IN_SPEED);
+		changed = true;
+	}
 
 	// Bind wheelchair forward heading directly to rider's mouse crosshair
 	g_Wheelchairs[slot].yaw = NormalizeAngle(angles[1]);
 
-	// Capture driving inputs before stripping native movement
-	float throttle = 0.0;
-	if (buttons & IN_FORWARD) throttle += 1.0;
-	if (buttons & IN_BACK)    throttle -= 1.0;
-
-	float strafe = 0.0;
-	if (buttons & IN_MOVERIGHT) strafe += 1.0;
-	if (buttons & IN_MOVELEFT)  strafe -= 1.0;
-
-	bool wantBoost = (buttons & IN_SPEED) != 0;
-	bool wantJump = (buttons & IN_JUMP) != 0;
-
-	// Suppress vanilla walk/sprint/jump/zoom; keep attack, shove, reload, and crouch untouched
-	int stripMask = IN_FORWARD | IN_BACK | IN_MOVELEFT | IN_MOVERIGHT | IN_SPEED | IN_JUMP | IN_ZOOM;
-	if (buttons & stripMask)
-	{
-		buttons &= ~stripMask;
-		changed = true;
-	}
-
-	if (vel[0] != 0.0 || vel[1] != 0.0 || vel[2] != 0.0)
-	{
-		vel[0] = 0.0;
-		vel[1] = 0.0;
-		vel[2] = 0.0;
-		changed = true;
-	}
-
-	float actualVel[3];
-	GetEntPropVector(client, Prop_Data, "m_vecVelocity", actualVel);
-	bool onGround = (GetEntityFlags(client) & FL_ONGROUND) != 0;
-	float storedSpeed = SquareRoot(g_Wheelchairs[slot].vel[0] * g_Wheelchairs[slot].vel[0] + g_Wheelchairs[slot].vel[1] * g_Wheelchairs[slot].vel[1]);
-
-	// Nitro boost & recharge
-	bool boosting = false;
-	if (wantBoost && g_Wheelchairs[slot].nitro > 1.0 && (throttle > 0.0 || strafe != 0.0 || storedSpeed > 40.0))
-	{
-		boosting = true;
-		g_Wheelchairs[slot].nitro -= g_cvBoostDrain.FloatValue * dt;
-		if (g_Wheelchairs[slot].nitro < 0.0)
-			g_Wheelchairs[slot].nitro = 0.0;
-
-		if (!g_Wheelchairs[slot].wasBoosting)
-		{
-			EmitSoundToAll(SOUND_BOOST, vehEnt, SNDCHAN_AUTO, SNDLEVEL_NORMAL, SND_NOFLAGS, 0.45);
-		}
-	}
-	else
-	{
-		g_Wheelchairs[slot].nitro += g_cvBoostRegen.FloatValue * dt;
-		if (g_Wheelchairs[slot].nitro > 100.0)
-			g_Wheelchairs[slot].nitro = 100.0;
-	}
-	g_Wheelchairs[slot].wasBoosting = boosting;
-
-	// Crosshair basis vectors
-	float rad = DegToRad(g_Wheelchairs[slot].yaw);
-	float fwdX = Cosine(rad);
-	float fwdY = Sine(rad);
-	float rightX = fwdY;
-	float rightY = -fwdX;
-
-	float vFwd = g_Wheelchairs[slot].vel[0] * fwdX + g_Wheelchairs[slot].vel[1] * fwdY;
-	float vLat = g_Wheelchairs[slot].vel[0] * rightX + g_Wheelchairs[slot].vel[1] * rightY;
-
-	float topFwd = boosting ? g_cvBoostSpeed.FloatValue : g_cvMaxSpeed.FloatValue;
-	float topRev = g_cvReverseSpeed.FloatValue;
-	float topStrafe = topFwd * g_cvStrafeScale.FloatValue;
-
-	if (onGround)
-	{
-		float accel = g_cvAccel.FloatValue * (boosting ? 1.65 : 1.0);
-		float brake = g_cvBrake.FloatValue;
-		float friction = g_cvFriction.FloatValue;
-
-		if (throttle > 0.0)
-		{
-			if (vFwd < 0.0)
-			{
-				vFwd += brake * dt;
-				if (vFwd > 0.0) vFwd = 0.0;
-			}
-			else
-			{
-				vFwd += accel * dt;
-				if (vFwd > topFwd) vFwd = topFwd;
-			}
-		}
-		else if (throttle < 0.0)
-		{
-			if (vFwd > 0.0)
-			{
-				vFwd -= brake * dt;
-				if (vFwd < 0.0) vFwd = 0.0;
-			}
-			else
-			{
-				vFwd -= (g_cvAccel.FloatValue * 0.85) * dt;
-				if (vFwd < -topRev) vFwd = -topRev;
-			}
-		}
-		else
-		{
-			if (vFwd > 0.0)
-			{
-				vFwd -= friction * dt;
-				if (vFwd < 0.0) vFwd = 0.0;
-			}
-			else if (vFwd < 0.0)
-			{
-				vFwd += friction * dt;
-				if (vFwd > 0.0) vFwd = 0.0;
-			}
-		}
-
-		// A/D lateral strafe or smooth turn-drift damping
-		if (strafe != 0.0 && topStrafe > 0.0)
-		{
-			float targetLat = strafe * topStrafe;
-			float latStep = accel * 0.85 * dt;
-			if (vLat < targetLat)
-			{
-				vLat += latStep;
-				if (vLat > targetLat) vLat = targetLat;
-			}
-			else if (vLat > targetLat)
-			{
-				vLat -= latStep;
-				if (vLat < targetLat) vLat = targetLat;
-			}
-		}
-		else
-		{
-			float grip = boosting ? (g_cvGrip.FloatValue * 0.65) : g_cvGrip.FloatValue;
-			vLat *= Exponential(-grip * dt);
-		}
-	}
-	else
-	{
-		// Light air control & minimal air drag so jumps carry momentum cleanly
-		float airAccel = g_cvAccel.FloatValue * 0.20;
-		if (throttle > 0.0)
-		{
-			vFwd += airAccel * dt;
-			if (vFwd > topFwd) vFwd = topFwd;
-		}
-		else if (throttle < 0.0)
-		{
-			vFwd -= airAccel * dt;
-			if (vFwd < -topRev) vFwd = -topRev;
-		}
-		if (strafe != 0.0 && topStrafe > 0.0)
-		{
-			vLat += strafe * airAccel * dt;
-			vLat = ClampFloat(vLat, -topStrafe, topStrafe);
-		}
-		vFwd *= (1.0 - 0.25 * dt);
-		vLat *= (1.0 - 0.35 * dt);
-	}
-
-	// Clamp combined diagonal speed so W+A/D stays within top speed
-	float newVx = fwdX * vFwd + rightX * vLat;
-	float newVy = fwdY * vFwd + rightY * vLat;
-	float mag = SquareRoot(newVx * newVx + newVy * newVy);
-	float cap = (throttle < 0.0 && strafe == 0.0) ? topRev : topFwd;
-	if (mag > cap && mag > 0.001)
-	{
-		float s = cap / mag;
-		newVx *= s;
-		newVy *= s;
-		mag = cap;
-	}
-
-	g_Wheelchairs[slot].vel[0] = newVx;
-	g_Wheelchairs[slot].vel[1] = newVy;
-	g_fExpectedSpeed[client] = mag;
-	g_bWasBoosting[client] = boosting;
-	g_fInSteer[client] = -strafe;
-
-	// Apply velocity BEFORE PlayerMove:
-	// - Jump: launch with TeleportEntity
-	// - Grounded: use m_vecBaseVelocity + FL_BASEVELOCITY to bypass WalkMove friction & 220 u/s cap
-	// - Airborne: use TeleportEntity preserving Z gravity
-	if (wantJump && onGround && now >= g_fNextJumpTime[client])
-	{
-		ClearClientBaseVelocity(client);
-		SetEntPropEnt(client, Prop_Send, "m_hGroundEntity", -1);
-
-		float jumpZ = g_cvJumpForce.FloatValue * (boosting ? 1.15 : 1.0);
-		if (boosting && vFwd >= 0.0)
-		{
-			float hopCap = ClampFloat(topFwd * 1.08, 150.0, 950.0);
-			newVx += fwdX * 55.0;
-			newVy += fwdY * 55.0;
-			float hopMag = SquareRoot(newVx * newVx + newVy * newVy);
-			if (hopMag > hopCap && hopMag > 0.001)
-			{
-				newVx *= (hopCap / hopMag);
-				newVy *= (hopCap / hopMag);
-			}
-			g_Wheelchairs[slot].vel[0] = newVx;
-			g_Wheelchairs[slot].vel[1] = newVy;
-		}
-
-		float launchVel[3];
-		launchVel[0] = newVx;
-		launchVel[1] = newVy;
-		launchVel[2] = jumpZ;
-		TeleportEntity(client, NULL_VECTOR, NULL_VECTOR, launchVel);
-
-		g_fNextJumpTime[client] = now + g_cvJumpCooldown.FloatValue;
-		g_bWasAirborne[client] = true;
-		EmitSoundToAll(SOUND_JUMP, vehEnt, SNDCHAN_AUTO, SNDLEVEL_NORMAL, SND_NOFLAGS, 0.5);
-	}
-	else if (onGround)
-	{
-		if (FloatAbs(actualVel[0]) > 0.5 || FloatAbs(actualVel[1]) > 0.5)
-		{
-			float zOnlyVel[3];
-			zOnlyVel[0] = 0.0;
-			zOnlyVel[1] = 0.0;
-			zOnlyVel[2] = actualVel[2];
-			TeleportEntity(client, NULL_VECTOR, NULL_VECTOR, zOnlyVel);
-		}
-		ApplyClientBaseVelocity(client, newVx, newVy);
-	}
-	else
-	{
-		ClearClientBaseVelocity(client);
-		float airVel[3];
-		airVel[0] = newVx;
-		airVel[1] = newVy;
-		airVel[2] = actualVel[2];
-		TeleportEntity(client, NULL_VECTOR, NULL_VECTOR, airVel);
-	}
+	float steer = 0.0;
+	if (buttons & IN_MOVELEFT)  steer += 1.0;
+	if (buttons & IN_MOVERIGHT) steer -= 1.0;
+	g_fInSteer[client] = steer;
 
 	return changed ? Plugin_Changed : Plugin_Continue;
 }
@@ -1464,38 +1245,79 @@ public void OnPlayerRunCmdPost(int client, int buttons, int impulse, const float
 	}
 
 	float now = GetGameTime();
-	bool onGround = (GetEntityFlags(client) & FL_ONGROUND) != 0;
+	float dt = now - g_fLastRunCmdTime[client];
+	if (dt <= 0.0 || dt > 0.1)
+	{
+		dt = 0.015;
+	}
+	g_fLastRunCmdTime[client] = now;
 
+	bool onGround = (GetEntityFlags(client) & FL_ONGROUND) != 0;
 	if (onGround && g_bWasAirborne[client])
 	{
 		EmitSoundToAll(SOUND_LAND, vehEnt, SNDCHAN_AUTO, SNDLEVEL_NORMAL, SND_NOFLAGS, 0.45);
 	}
 	g_bWasAirborne[client] = !onGround;
 
-	// True wall-collision damping measured from actual displacement across PlayerMove
-	float curOrigin[3];
-	GetClientAbsOrigin(client, curOrigin);
-	float dt = (g_fStepDt[client] > 0.001) ? g_fStepDt[client] : 0.015;
-	float dispX = curOrigin[0] - g_fPrevOrigin[client][0];
-	float dispY = curOrigin[1] - g_fPrevOrigin[client][1];
-	float realVx = dispX / dt;
-	float realVy = dispY / dt;
-	float realSpeed = SquareRoot(realVx * realVx + realVy * realVy);
+	float actualVel[3];
+	GetEntPropVector(client, Prop_Data, "m_vecVelocity", actualVel);
+	float actualSpeed = SquareRoot(actualVel[0] * actualVel[0] + actualVel[1] * actualVel[1]);
 
-	if (g_fExpectedSpeed[client] > 120.0 && realSpeed < g_fExpectedSpeed[client] * 0.35)
+	// Nitro drain & recharge
+	if (g_Wheelchairs[slot].nitroActive)
 	{
-		g_Wheelchairs[slot].vel[0] = realVx;
-		g_Wheelchairs[slot].vel[1] = realVy;
+		if (actualSpeed > 80.0)
+		{
+			g_Wheelchairs[slot].nitro -= g_cvBoostDrain.FloatValue * dt;
+			if (g_Wheelchairs[slot].nitro <= 0.0)
+			{
+				g_Wheelchairs[slot].nitro = 0.0;
+				g_Wheelchairs[slot].nitroActive = false;
+			}
+		}
+	}
+	else
+	{
+		g_Wheelchairs[slot].nitro += g_cvBoostRegen.FloatValue * dt;
+		if (g_Wheelchairs[slot].nitro > 100.0)
+			g_Wheelchairs[slot].nitro = 100.0;
 	}
 
-	float visualSpeed = (realSpeed < g_fExpectedSpeed[client]) ? realSpeed : g_fExpectedSpeed[client];
-	bool boosting = g_bWasBoosting[client];
+	bool boosting = g_Wheelchairs[slot].nitroActive;
+
+	// Smoothly ramp native m_flLaggedMovementValue on ground; restore 1.0 in air for clean gravity
+	if (onGround)
+	{
+		bool moving = (actualSpeed > 35.0) || ((buttons & (IN_FORWARD | IN_BACK | IN_MOVELEFT | IN_MOVERIGHT)) != 0);
+		float topSpeed = boosting ? g_cvBoostSpeed.FloatValue : g_cvMaxSpeed.FloatValue;
+		float targetScale = moving ? ClampFloat(topSpeed / 220.0, 1.0, 3.5) : 1.0;
+
+		float curScale = g_Wheelchairs[slot].moveScale;
+		if (curScale < targetScale)
+		{
+			float rampUp = (g_cvAccel.FloatValue / 220.0) * (boosting ? 1.5 : 1.0);
+			curScale += rampUp * dt;
+			if (curScale > targetScale) curScale = targetScale;
+		}
+		else if (curScale > targetScale)
+		{
+			float rampDown = g_cvBrake.FloatValue / 220.0;
+			curScale -= rampDown * dt;
+			if (curScale < targetScale) curScale = targetScale;
+		}
+		g_Wheelchairs[slot].moveScale = curScale;
+		SetClientMoveScale(client, curScale);
+	}
+	else
+	{
+		SetClientMoveScale(client, 1.0);
+	}
 
 	// Compute lateral velocity for subtle visual lean
 	float rad = DegToRad(g_Wheelchairs[slot].yaw);
 	float rightX = Sine(rad);
 	float rightY = -Cosine(rad);
-	float vLat = g_Wheelchairs[slot].vel[0] * rightX + g_Wheelchairs[slot].vel[1] * rightY;
+	float vLat = actualVel[0] * rightX + actualVel[1] * rightY;
 
 	SyncWheelchairVisual(slot, client, g_fInSteer[client], vLat);
 
@@ -1507,17 +1329,13 @@ public void OnPlayerRunCmdPost(int client, int buttons, int impulse, const float
 	if (now - g_Wheelchairs[slot].lastMotorUpdate >= 0.15)
 	{
 		g_Wheelchairs[slot].lastMotorUpdate = now;
-		UpdateMotorSound(slot, vehEnt, visualSpeed, boosting);
+		UpdateMotorSound(slot, vehEnt, actualSpeed, boosting);
 	}
 
-	if (visualSpeed >= g_cvRamMinSpeed.FloatValue && now - g_Wheelchairs[slot].lastRamCheck >= 0.08)
+	if (actualSpeed >= g_cvRamMinSpeed.FloatValue && now - g_Wheelchairs[slot].lastRamCheck >= 0.08)
 	{
 		g_Wheelchairs[slot].lastRamCheck = now;
-		float ramVel[3];
-		ramVel[0] = g_Wheelchairs[slot].vel[0];
-		ramVel[1] = g_Wheelchairs[slot].vel[1];
-		ramVel[2] = 0.0;
-		CheckRamming(slot, client, vehEnt, ramVel, visualSpeed);
+		CheckRamming(slot, client, vehEnt, actualVel, actualSpeed);
 	}
 
 	// Damage sparks when wheelchair HP < 50%
@@ -1534,7 +1352,13 @@ public void OnPlayerRunCmdPost(int client, int buttons, int impulse, const float
 	if (now - g_Wheelchairs[slot].lastHudUpdate >= 0.15)
 	{
 		g_Wheelchairs[slot].lastHudUpdate = now;
-		ShowWheelchairHud(client, slot, visualSpeed, boosting);
+		ShowWheelchairHud(client, slot, actualSpeed, boosting);
+	}
+
+	if (now >= g_fNextCamQueryTime[client])
+	{
+		g_fNextCamQueryTime[client] = now + 0.4;
+		QueryClientConVar(client, "c_thirdpersonshoulder", OnQueryThirdPersonShoulder);
 	}
 }
 
@@ -1594,6 +1418,10 @@ void SyncWheelchairVisual(int slot, int client, float steerDir, float vLat)
 
 		TeleportEntity(dummy, dummyPos, dummyAng, NULL_VECTOR);
 	}
+	else if (g_bRiderHidden[client])
+	{
+		RestoreRiderVisibility(client);
+	}
 }
 
 void GetSeatSequenceName(int poseMode, char[] buffer, int maxlen)
@@ -1641,11 +1469,7 @@ void CreateRiderDummy(int slot, int client)
 		return;
 	}
 
-	int dummy = CreateEntityByName("commentary_dummy");
-	if (dummy == -1)
-	{
-		dummy = CreateEntityByName("prop_dynamic_override");
-	}
+	int dummy = CreateEntityByName("prop_dynamic_override");
 	if (dummy == -1)
 	{
 		RestoreRiderVisibility(client);
@@ -1671,14 +1495,39 @@ void CreateRiderDummy(int slot, int client)
 	DispatchKeyValue(dummy, "model", model);
 	DispatchKeyValue(dummy, "solid", "0");
 	DispatchKeyValue(dummy, "DefaultAnim", seqName);
+	DispatchKeyValue(dummy, "StartDisabled", "0");
+	DispatchKeyValue(dummy, "HoldAnimation", "0");
+	DispatchKeyValue(dummy, "RandomAnimation", "0");
 	DispatchKeyValueVector(dummy, "origin", dummyPos);
 	DispatchKeyValueVector(dummy, "angles", dummyAng);
 	DispatchSpawn(dummy);
 	ActivateEntity(dummy);
 
+	if (!IsValidEntity(dummy) || (HasEntProp(dummy, Prop_Send, "m_nModelIndex") && GetEntProp(dummy, Prop_Send, "m_nModelIndex") <= 0))
+	{
+		if (IsValidEntity(dummy))
+		{
+			RemoveEntity(dummy);
+		}
+		RestoreRiderVisibility(client);
+		return;
+	}
+
+	SetEntityRenderMode(dummy, RENDER_NORMAL);
+	SetEntityRenderColor(dummy, 255, 255, 255, 255);
+	if (HasEntProp(dummy, Prop_Send, "m_fEffects"))
+	{
+		int effects = GetEntProp(dummy, Prop_Send, "m_fEffects");
+		if (effects & 0x020)
+		{
+			SetEntProp(dummy, Prop_Send, "m_fEffects", effects & ~0x020);
+		}
+	}
+
 	SetEntProp(dummy, Prop_Send, "m_nSolidType", 0);
 	SetEntProp(dummy, Prop_Send, "m_CollisionGroup", 2);
 
+	AcceptEntityInput(dummy, "Enable");
 	SetVariantString(seqName);
 	AcceptEntityInput(dummy, "SetAnimation");
 	SetVariantString(seqName);
@@ -1718,6 +1567,31 @@ void RestoreRiderVisibility(int client)
 	g_bRiderHidden[client] = false;
 }
 
+public void OnQueryThirdPersonShoulder(QueryCookie cookie, int client, ConVarQueryResult result, const char[] cvarName, const char[] cvarValue)
+{
+	if (client <= 0 || client > MaxClients || !IsClientInGame(client))
+		return;
+
+	if (result == ConVarQuery_Okay)
+	{
+		g_bClientThirdPersonShoulder[client] = (StringToInt(cvarValue) != 0);
+	}
+}
+
+bool IsClientInThirdPerson(int client)
+{
+	if (client <= 0 || client > MaxClients || !IsClientInGame(client))
+		return false;
+
+	if (g_bClientThirdPersonShoulder[client])
+		return true;
+
+	if (HasEntProp(client, Prop_Send, "m_TimeForceExternalView") && GetEntPropFloat(client, Prop_Send, "m_TimeForceExternalView") > GetGameTime())
+		return true;
+
+	return false;
+}
+
 public Action OnRiderDummyTransmit(int entity, int client)
 {
 	int ref = EntIndexToEntRef(entity);
@@ -1725,8 +1599,23 @@ public Action OnRiderDummyTransmit(int entity, int client)
 	{
 		if (g_Wheelchairs[i].active && g_Wheelchairs[i].dummyRef == ref)
 		{
-			if (client == g_Wheelchairs[i].driver)
+			int driver = g_Wheelchairs[i].driver;
+			if (client == driver)
+			{
+				if (g_cvSeatSelfVisible.BoolValue || IsClientInThirdPerson(driver))
+					return Plugin_Continue;
 				return Plugin_Handled;
+			}
+
+			if (client > 0 && client <= MaxClients && IsClientInGame(client) && !IsPlayerAlive(client))
+			{
+				if (HasEntProp(client, Prop_Send, "m_iObserverMode") && GetEntProp(client, Prop_Send, "m_iObserverMode") == 4)
+				{
+					if (HasEntProp(client, Prop_Send, "m_hObserverTarget") && GetEntPropEnt(client, Prop_Send, "m_hObserverTarget") == driver)
+						return Plugin_Handled;
+				}
+			}
+
 			return Plugin_Continue;
 		}
 	}
@@ -1748,33 +1637,28 @@ void ForceFirstPersonView(int client)
 	}
 }
 
-void ApplyClientBaseVelocity(int client, float vx, float vy)
-{
-	float bvel[3];
-	bvel[0] = ClampFloat(vx, -950.0, 950.0);
-	bvel[1] = ClampFloat(vy, -950.0, 950.0);
-	bvel[2] = 0.0;
-
-	if (HasEntProp(client, Prop_Send, "m_vecBaseVelocity"))
-		SetEntPropVector(client, Prop_Send, "m_vecBaseVelocity", bvel);
-	else if (HasEntProp(client, Prop_Data, "m_vecBaseVelocity"))
-		SetEntPropVector(client, Prop_Data, "m_vecBaseVelocity", bvel);
-
-	SetEntityFlags(client, GetEntityFlags(client) | FL_BASEVELOCITY);
-}
-
-void ClearClientBaseVelocity(int client)
+void SetClientMoveScale(int client, float scale)
 {
 	if (client <= 0 || client > MaxClients || !IsClientInGame(client))
 		return;
 
-	float zero[3] = { 0.0, 0.0, 0.0 };
-	if (HasEntProp(client, Prop_Send, "m_vecBaseVelocity"))
-		SetEntPropVector(client, Prop_Send, "m_vecBaseVelocity", zero);
-	else if (HasEntProp(client, Prop_Data, "m_vecBaseVelocity"))
-		SetEntPropVector(client, Prop_Data, "m_vecBaseVelocity", zero);
+	if (HasEntProp(client, Prop_Send, "m_flLaggedMovementValue"))
+	{
+		SetEntPropFloat(client, Prop_Send, "m_flLaggedMovementValue", ClampFloat(scale, 0.5, 3.5));
+		g_bModifiedMoveScale[client] = true;
+	}
+}
 
-	SetEntityFlags(client, GetEntityFlags(client) & ~FL_BASEVELOCITY);
+void RestoreClientMoveScale(int client)
+{
+	if (client <= 0 || client > MaxClients || !g_bModifiedMoveScale[client])
+		return;
+
+	if (IsClientInGame(client) && HasEntProp(client, Prop_Send, "m_flLaggedMovementValue"))
+	{
+		SetEntPropFloat(client, Prop_Send, "m_flLaggedMovementValue", 1.0);
+	}
+	g_bModifiedMoveScale[client] = false;
 }
 
 void TriggerHorn(int client, int slot)
@@ -2088,9 +1972,9 @@ void CheckRamming(int slot, int client, int vehEnt, const float vel[3], float sp
 			DamageWheelchairInternal(slot, isTank ? 18.0 : 8.0, false);
 
 			// Realistic impact slowdown on heavy targets
-			float slowdown = isTank ? 0.55 : 0.80;
-			g_Wheelchairs[slot].vel[0] *= slowdown;
-			g_Wheelchairs[slot].vel[1] *= slowdown;
+			g_Wheelchairs[slot].moveScale *= (isTank ? 0.65 : 0.85);
+			if (g_Wheelchairs[slot].moveScale < 1.0)
+				g_Wheelchairs[slot].moveScale = 1.0;
 		}
 	}
 
@@ -2134,8 +2018,9 @@ void RamNonClientClass(int slot, int client, int vehEnt, const char[] classname,
 			if (isWitch)
 			{
 				DamageWheelchairInternal(slot, 12.0, false);
-				g_Wheelchairs[slot].vel[0] *= 0.70;
-				g_Wheelchairs[slot].vel[1] *= 0.70;
+				g_Wheelchairs[slot].moveScale *= 0.75;
+				if (g_Wheelchairs[slot].moveScale < 1.0)
+					g_Wheelchairs[slot].moveScale = 1.0;
 			}
 		}
 	}
