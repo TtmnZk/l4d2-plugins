@@ -1,14 +1,14 @@
-# Intelligent Machine Gun (`l4d_machine`) v1.21 使用说明
+# Intelligent Machine Gun (`l4d_machine`) v1.22 使用说明
 
 基于 Pan Xiaohai 原版（v1.07）适配至 **Left 4 Dead 2 / Left 4 Dead** 最新 **SourceMod 1.12 / 1.13** 环境的智能机枪插件。
 
 ---
 
-## 一、版本特性（v1.21）
+## 一、版本特性（v1.22）
 
 - **全新 SourcePawn 语法与 SM 1.12+ 兼容**：移除旧版废弃 API，修复实体双重释放崩溃、目标名覆盖、越界访问及断线状态残留等隐患。
 - **原版机枪与自瞄机枪彻底分离**：
-  - **`!machine` / `!mg`**：生成**纯游戏原版机枪**（**不限制刷新数量**、不带自瞄、原生灰黑外观，`0`=加特林 / `1`=.50 重机枪），可按 `E` 手动使用，也可用 `!removemachine` / `!rmg` 移除。
+  - **`!machine` / `!mg`**：生成**纯游戏原版机枪**（**默认无个人上限，全图 256 个**、不带自瞄、原生灰黑外观，`0`=加特林 / `1`=.50 重机枪），可按 `E` 手动使用，也可用 `!removemachine` / `!rmg` 移除。
   - **特感背负稀有掉落（方案 A）**：普通特感生成时有 **5%** 概率、**Tank** 有 **20%** 概率在背上自带一架**自瞄加特林机枪**（统一使用三管加特林模型 `w_minigun.mdl`；支持 AI Bot 与真人特感，Witch 不会背负；特感背负时使用**燃烧弹**）。击杀该特感后，机枪**垂直贴地掉落为亮青色战利品**，生还者可直接 `Ctrl + 右键推` 背起护航。
 - **自瞄机枪四重外观区分（零客户端下载）**：
   - 相比原版灰黑外观，自瞄机枪具备：**高饱和机身涂装**（特感红 / 生还者亮青）、**地面/掉落状态隔墙高亮描边**（背起状态下自动关闭轮廓高亮，避免遮挡视野）、**顶部能量核心光点（`env_sprite`）**、以及**仅在开火时由枪口射向目标的细微红色红外激光**。
@@ -42,7 +42,7 @@ sm plugins reload l4d_machine
 sm plugins list
 ```
 
-看到 `Machine`（版本 `1.21`）即表示已成功运行。
+看到 `Machine`（版本 `1.22`）即表示已成功运行。
 
 ---
 
@@ -52,7 +52,7 @@ sm plugins list
 
 | 指令 | 说明 |
 | :--- | :--- |
-| `!machine` / `!mg` / `sm_machine` / `sm_mg` | 在身前生成**游戏原版机枪**（**不限数量**；无自瞄、原生外观） |
+| `!machine` / `!mg` / `sm_machine` / `sm_mg` | 在身前生成**游戏原版机枪**（**可配置上限**；无自瞄、原生外观） |
 | `!mg 0` / `!machine 0` | 生成 **L4D1 原版加特林机枪**（`prop_minigun_l4d1`） |
 | `!mg 1` / `!machine 1` | 生成 **L4D2 原版 .50 重机枪**（`prop_minigun`） |
 | `!removemachine` / `!rmg` / `sm_removemachine` / `sm_rmg` | 准星对准机枪将其移除（支持原版机枪与自瞄机枪） |
@@ -82,10 +82,13 @@ sm plugins list
 
 | 参数名 | 默认值 | 说明 |
 | :--- | :---: | :--- |
-| `l4d_machine_enable` | `2` | 插件开关：`0`=关闭，`1`=仅合作/写实/生还者等非对抗模式，`2`=全模式启用 |
+| `l4d_machine_enable` | `2` | 插件开关：`0`=关闭，`1`=仅 coop 和 realism，`2`=全模式启用 |
 | `l4d_machine_adminonly` | `0` | 生成权限：`0`=所有生还者可用，`1`=仅管理员可生成 |
 | `l4d_machine_maxuser` | `3` | 场上同时存在的最大**自瞄机枪**数量（上限 `64`；`!machine` / `!mg` 原版机枪不受此限制） |
-| `l4d_machine_limit` | `1` | 保留兼容参数（原版机枪 `!machine` / `!mg` 已取消数量限制） |
+| `l4d_machine_vanilla_max` | `256` | 全图普通生成上限，0 关闭 |
+| `l4d_machine_vanilla_personal` | `0` | 每人普通生成上限，0 关闭 |
+| `l4d_machine_vanilla_cooldown` | `0.5` | 两次成功生成之间的最短秒数，0 关闭 |
+| `l4d_machine_limit` | `1` | 保留兼容参数，不参与计数 |
 | `l4d_machine_auto_damage_scale` | `0.3333` | 自动索敌伤害倍率（相对玩家操控伤害的比例，默认 `1/3`；设为 `0` 则无伤害） |
 | `l4d_machine_damage_mode` | `0` | 对感染者伤害模式：`0`=按原生玩家操控机枪 DPS × `auto_damage_scale`（L4D1 加特林基于 `z_minigun_damage_rate`，L4D2 .50 基于 `z_health × 8`）；`1`=按 `l4d_machine_damage_to_infected` × `auto_damage_scale` |
 | `l4d_machine_damage_to_infected` | `15.0` | 自定义对感染者单发基础伤害（仅在 `l4d_machine_damage_mode "1"` 时生效） |
@@ -130,3 +133,5 @@ sm plugins list
   l4d_machine_damage_to_infected "15.0"
   l4d_machine_auto_damage_scale "0.3333"
   ```
+
+普通生成与智能实体分别计数。地图实体达到 1900 时停止创建。禁用插件或离开允许的模式会清理已创建的对象。
