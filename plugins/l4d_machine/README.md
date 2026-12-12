@@ -1,10 +1,12 @@
-# Intelligent Machine Gun (`l4d_machine`) v1.22 使用说明
+# Intelligent Machine Gun (`l4d_machine`) v1.23 使用说明
 
 基于 Pan Xiaohai 原版（v1.07）适配至 **Left 4 Dead 2 / Left 4 Dead** 最新 **SourceMod 1.12 / 1.13** 环境的智能机枪插件。
 
 ---
 
-## 一、版本特性（v1.22）
+## 一、版本特性（v1.23）
+
+粒子预缓存优先使用 Left 4 DHooks 的 `L4D_PrecacheParticle`，接口不可用时沿用临时实体方案。从仓库编译时需添加 `-i shared/include`。
 
 - **全新 SourcePawn 语法与 SM 1.12+ 兼容**：移除旧版废弃 API，修复实体双重释放崩溃、目标名覆盖、越界访问及断线状态残留等隐患。
 - **原版机枪与自瞄机枪彻底分离**：
@@ -42,7 +44,7 @@ sm plugins reload l4d_machine
 sm plugins list
 ```
 
-看到 `Machine`（版本 `1.22`）即表示已成功运行。
+看到 `Machine`（版本 `1.23`）即表示已成功运行。
 
 ---
 

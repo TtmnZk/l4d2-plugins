@@ -4,11 +4,13 @@
 #include <sourcemod>
 #include <sdktools>
 #include <sdkhooks>
+#include <l4d_plugins_particles>
 
-// Optional native from left4dhooks for authentic Special Infected stagger on ram
-native void L4D_StaggerPlayer(int target, int source_ent, float vecSource[3]);
+native void L4D_StaggerPlayer(int target, int source_ent, const float vecSource[3]);
+native bool L4D_IsPositionInFirstCheckpoint(float vecPos[3]);
+native bool L4D_HasAnySurvivorLeftSafeArea();
 
-#define PLUGIN_VERSION "1.2.0"
+#define PLUGIN_VERSION "1.2.1"
 #define MAX_WHEELCHAIRS 32
 
 #define MODEL_WHEELCHAIR "models/props_unique/wheelchair01.mdl"
@@ -144,6 +146,9 @@ public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int err_max
 	}
 
 	MarkNativeAsOptional("L4D_StaggerPlayer");
+	MarkNativeAsOptional("L4D_PrecacheParticle");
+	MarkNativeAsOptional("L4D_IsPositionInFirstCheckpoint");
+	MarkNativeAsOptional("L4D_HasAnySurvivorLeftSafeArea");
 	return APLRes_Success;
 }
 
@@ -444,6 +449,19 @@ public Action Timer_AutoSpawnSafeRoom(Handle timer, int gen)
 	if (maxCount <= 0 || chance <= 0.0)
 		return Plugin_Stop;
 
+	// Open starts can lack checkpoint nav flags. Only fall back before anyone leaves.
+	bool checkRoom = GetFeatureStatus(FeatureType_Native, "L4D_IsPositionInFirstCheckpoint") == FeatureStatus_Available;
+	float fallbackPos[3], fallbackYaw;
+	bool hasAnchor = FindSafeRoomAnchor(fallbackPos, fallbackYaw, checkRoom);
+	if (checkRoom && !hasAnchor)
+	{
+		if (GetFeatureStatus(FeatureType_Native, "L4D_HasAnySurvivorLeftSafeArea") != FeatureStatus_Available
+			|| L4D_HasAnySurvivorLeftSafeArea())
+			return Plugin_Stop;
+		checkRoom = false;
+		hasAnchor = FindSafeRoomAnchor(fallbackPos, fallbackYaw, false);
+	}
+
 	int spawned = 0;
 
 	// Roll independently for each alive survivor inside the safe room, capped at maxCount
@@ -452,24 +470,16 @@ public Action Timer_AutoSpawnSafeRoom(Handle timer, int gen)
 		if (!IsClientInGame(i) || GetClientTeam(i) != 2 || !IsPlayerAlive(i))
 			continue;
 
-		if (GetRandomFloat(0.0, 100.0) >= chance)
-			continue;
-
 		float survPos[3], survAng[3];
 		GetClientAbsOrigin(i, survPos);
+		if ((checkRoom && !L4D_IsPositionInFirstCheckpoint(survPos)) || GetRandomFloat(0.0, 100.0) >= chance)
+			continue;
 		GetClientEyeAngles(i, survAng);
 
-		if (TrySpawnNearAnchor(survPos, survAng[1]))
+		if (TrySpawnNearAnchor(survPos, survAng[1], checkRoom)
+			|| (hasAnchor && GetVectorDistance(survPos, fallbackPos) > 1.0 && TrySpawnNearAnchor(fallbackPos, fallbackYaw, checkRoom)))
 		{
 			spawned++;
-		}
-		else
-		{
-			float fallbackPos[3], fallbackYaw;
-			if (FindSafeRoomAnchor(fallbackPos, fallbackYaw) && TrySpawnNearAnchor(fallbackPos, fallbackYaw))
-			{
-				spawned++;
-			}
 		}
 	}
 
@@ -481,7 +491,7 @@ public Action Timer_AutoSpawnSafeRoom(Handle timer, int gen)
 	return Plugin_Stop;
 }
 
-bool TrySpawnNearAnchor(const float anchorPos[3], float anchorYaw)
+bool TrySpawnNearAnchor(const float anchorPos[3], float anchorYaw, bool checkRoom)
 {
 	if (CountActiveWheelchairs() >= g_cvMaxCount.IntValue)
 		return false;
@@ -505,7 +515,7 @@ bool TrySpawnNearAnchor(const float anchorPos[3], float anchorYaw)
 			probe[1] = anchorPos[1] + Sine(rad) * candidateDists[d];
 			probe[2] = anchorPos[2] + 36.0;
 
-			// Ensure horizontal LOS from anchor so wheelchairs stay inside the safe room
+			// Reject obstacles before checking the final ground position.
 			Handle tr = TR_TraceRayFilterEx(startEye, probe, MASK_PLAYERSOLID, RayType_EndPoint, TraceFilter_IgnorePlayerAndChairs, 0);
 			bool blocked = TR_DidHit(tr);
 			delete tr;
@@ -515,6 +525,8 @@ bool TrySpawnNearAnchor(const float anchorPos[3], float anchorYaw)
 			float groundPos[3];
 			if (FindSafeGroundSpot(probe, groundPos, 0) && IsFarFromOtherWheelchairs(groundPos, 54.0))
 			{
+				if (checkRoom && !L4D_IsPositionInFirstCheckpoint(groundPos))
+					continue;
 				if (SpawnWheelchair(groundPos, anchorYaw, 0) >= 0)
 					return true;
 			}
@@ -524,28 +536,20 @@ bool TrySpawnNearAnchor(const float anchorPos[3], float anchorYaw)
 	return false;
 }
 
-bool FindSafeRoomAnchor(float outPos[3], float &outYaw)
+bool FindSafeRoomAnchor(float outPos[3], float &outYaw, bool checkRoom)
 {
 	for (int i = 1; i <= MaxClients; i++)
 	{
 		if (IsClientInGame(i) && GetClientTeam(i) == 2 && IsPlayerAlive(i))
 		{
 			GetClientAbsOrigin(i, outPos);
+			if (checkRoom && !L4D_IsPositionInFirstCheckpoint(outPos))
+				continue;
 			float eyeAng[3];
 			GetClientEyeAngles(i, eyeAng);
 			outYaw = eyeAng[1];
 			return true;
 		}
-	}
-
-	int spawnEnt = FindEntityByClassname(-1, "info_survivor_position");
-	if (spawnEnt != -1)
-	{
-		GetEntPropVector(spawnEnt, Prop_Send, "m_vecOrigin", outPos);
-		float ang[3];
-		GetEntPropVector(spawnEnt, Prop_Send, "m_angRotation", ang);
-		outYaw = ang[1];
-		return true;
 	}
 
 	return false;
@@ -2373,43 +2377,6 @@ public bool TraceFilter_IgnorePlayerAndChairs(int entity, int contentsMask, any 
 		return false;
 
 	return true;
-}
-
-void PrecacheParticle(const char[] particlename)
-{
-	int particle = CreateEntityByName("info_particle_system");
-	if (particle != -1)
-	{
-		DispatchKeyValue(particle, "effect_name", particlename);
-		DispatchSpawn(particle);
-		ActivateEntity(particle);
-		AcceptEntityInput(particle, "Start");
-		CreateTimer(0.1, Timer_DeleteParticle, EntIndexToEntRef(particle), TIMER_FLAG_NO_MAPCHANGE);
-	}
-}
-
-void ShowParticle(const float pos[3], const float ang[3], const char[] particlename, float duration)
-{
-	int particle = CreateEntityByName("info_particle_system");
-	if (particle != -1)
-	{
-		DispatchKeyValue(particle, "effect_name", particlename);
-		DispatchSpawn(particle);
-		ActivateEntity(particle);
-		TeleportEntity(particle, pos, ang, NULL_VECTOR);
-		AcceptEntityInput(particle, "Start");
-		CreateTimer(duration, Timer_DeleteParticle, EntIndexToEntRef(particle), TIMER_FLAG_NO_MAPCHANGE);
-	}
-}
-
-public Action Timer_DeleteParticle(Handle timer, int ref)
-{
-	int ent = EntRefToEntIndex(ref);
-	if (ent != INVALID_ENT_REFERENCE && IsValidEntity(ent))
-	{
-		RemoveEntity(ent);
-	}
-	return Plugin_Stop;
 }
 
 bool IsPlayerIncapacitated(int client)

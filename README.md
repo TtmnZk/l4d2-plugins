@@ -8,9 +8,9 @@
 
 | 插件目录 | 版本 | 平台支持 | 简介 | 详细文档 |
 | :--- | :---: | :--- | :--- | :--- |
-| `plugins/l4d_machine` | **v1.22** | Linux & Windows (SM 1.12+) | **智能机枪（魔改适配版）**：特感 5% / Tank 20% 背负自瞄加特林机枪掉落（机身涂装+顶部核心光点+开火时枪口红色红外激光，掉落时高亮描边、背起时无轮廓）；`!machine`/`!mg` 默认无个人上限，全图 256 个 | [l4d_machine 说明文档](plugins/l4d_machine/README.md) |
+| `plugins/l4d_machine` | **v1.23** | Linux & Windows (SM 1.12+) | **智能机枪（魔改适配版）**：特感 5% / Tank 20% 背负自瞄加特林机枪掉落（机身涂装+顶部核心光点+开火时枪口红色红外激光，掉落时高亮描边、背起时无轮廓）；`!machine`/`!mg` 默认无个人上限，全图 256 个 | [l4d_machine 说明文档](plugins/l4d_machine/README.md) |
 | `plugins/l4d2_voice_audio` | **1.4.0** | Linux 32-bit (`.so`) & Windows 32-bit (`.dll`) | **连麦语音点歌（完整项目源码 + 扩展）**：包含 C++ 扩展源码、`Dockerfile.linux`、构建脚本与 SourceMod 插件，支持网易云 / osu! / Bilibili / 直链，客户端零下载 | [l4d2_voice_audio 说明文档](plugins/l4d2_voice_audio/README.md) |
-| `plugins/l4d2_wheelchair` | **v1.2.0** | Linux & Windows (SM 1.12+) | **电动轮椅载具（零下载）**：原版轮椅模型驾驶，原生预测零卡顿第一人称持枪+准星绑定转向+原版坐姿替身（第一人称隐藏无遮挡、第三人称与队友视角自动可见），常规 `338`/轻按 `Shift` 氮气 `468`（扎针 `1.3x`/`1.8x`）、`Space` 跳跃、`F` 大灯、中键鸣笛、高速撞击碾压、安全屋每名生还者独立 `10%` 刷新（最多 2 辆） | [l4d2_wheelchair 说明文档](plugins/l4d2_wheelchair/README.md) |
+| `plugins/l4d2_wheelchair` | **v1.2.1** | Linux & Windows (SM 1.12+) | **电动轮椅载具（零下载）**：原版轮椅模型驾驶，原生预测零卡顿第一人称持枪+准星绑定转向+原版坐姿替身（第一人称隐藏无遮挡、第三人称与队友视角自动可见），常规 `338`/轻按 `Shift` 氮气 `468`（扎针 `1.3x`/`1.8x`）、`Space` 跳跃、`F` 大灯、中键鸣笛、高速撞击碾压、安全屋每名生还者独立 `10%` 刷新（最多 2 辆） | [l4d2_wheelchair 说明文档](plugins/l4d2_wheelchair/README.md) |
 
 ---
 
@@ -23,9 +23,9 @@
 | `l4d2-plugins-all.zip` | 全部插件（含 Linux `.so` + Windows `.dll`） | 双平台通用完整合集 |
 | `l4d2-plugins-linux.zip` | 全部插件（仅含 Linux `.so`） | Linux 专用服务器 |
 | `l4d2-plugins-windows.zip` | 全部插件（仅含 Windows `.dll`） | Windows 专用服 / 本地服 |
-| `l4d_machine-v1.22.zip` | 仅智能机枪插件（`.smx` + `.sp` + `.cfg`） | 单独安装/升级智能机枪 |
+| `l4d_machine-v1.23.zip` | 智能机枪、源码和配置（含公共头文件） | 单独安装/升级智能机枪 |
 | `l4d2_voice_audio-all.zip` | 仅连麦语音点歌插件（双平台扩展） | 单独安装语音点歌 |
-| `l4d2_wheelchair-v1.2.0.zip` | 仅电动轮椅载具插件（`.smx` + `.sp` + `.cfg`） | 单独安装/升级电动轮椅 |
+| `l4d2_wheelchair-v1.2.1.zip` | 电动轮椅、源码和配置（含公共头文件） | 单独安装/升级电动轮椅 |
 
 ### 部署后检查
 
@@ -39,7 +39,7 @@
    ```text
    sm plugins list
    ```
-   确认列表中出现 `Machine`（`1.22`）、`L4D2 Voice Audio Streamer` 和 `[L4D2] Electric Wheelchair`（`1.2.0`）即表示安装成功。
+   确认列表中出现 `Machine`（`1.23`）、`L4D2 Voice Audio Streamer` 和 `[L4D2] Electric Wheelchair`（`1.2.1`）即表示安装成功。
 
 ---
 
@@ -72,6 +72,8 @@
 ---
 
 ## 本地编译与打包
+
+在仓库根目录用 SourceMod 1.12 编译机枪和轮椅时，给 `spcomp` 加上 `-i shared/include`。发布包已将公共头文件放入 `addons/sourcemod/scripting/include`。运行时可选安装 [Left 4 DHooks](https://github.com/SilvDev/Left4DHooks)，无需单独下载其编译头文件。
 
 - **GitHub Actions 云编译**：推送代码后 `.github/workflows/build-release.yml` 会自动编译 Linux `.so`、Windows `.dll` 与全部 `.smx`，并打包成 Release 压缩包。
 - **仅重新打包现有插件与配置**：

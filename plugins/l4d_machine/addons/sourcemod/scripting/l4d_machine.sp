@@ -4,6 +4,7 @@
 #include <sourcemod>
 #include <sdktools>
 #include <sdkhooks>
+#include <l4d_plugins_particles>
 
 #define State_None 0
 #define State_Scan 1
@@ -122,12 +123,13 @@ public Plugin myinfo =
 	name = "Machine",
 	author = "Pan Xiaohai (SM 1.12+ adapted)",
 	description = "Intelligent Machine Gun for L4D & L4D2",
-	version = "1.22",
+	version = "1.23",
 	url = "https://forums.alliedmods.net/showthread.php?p=1531345"
 };
 
 public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int err_max)
 {
+	MarkNativeAsOptional("L4D_PrecacheParticle");
 	EngineVersion engine = GetEngineVersion();
 	if (engine == Engine_Left4Dead2)
 	{
@@ -520,7 +522,7 @@ public Action Cmd_DebugMode(int client, int args)
 {
 	g_bDebugMode = !g_bDebugMode;
 	g_fLastDebugPrint = 0.0;
-	ReplyToCommand(client, "[l4d_machine v1.22] Debug: %s (guns=%d, enable=%d, mode=%d, scale=%.3f, dmgInf=%.1f, dmgSurv=%.1f)",
+	ReplyToCommand(client, "[l4d_machine v1.23] Debug: %s (guns=%d, enable=%d, mode=%d, scale=%.3f, dmgInf=%.1f, dmgSurv=%.1f)",
 		g_bDebugMode ? "ON" : "OFF", g_iMachineCount, g_cvEnable.IntValue, g_cvDamageMode.IntValue,
 		g_cvAutoDamageScale.FloatValue, g_cvDmgInfected.FloatValue, g_cvDmgSurvivor.FloatValue);
 
@@ -671,44 +673,6 @@ public Action Timer_DeleteEntity(Handle timer, any entRef)
 		RemoveEntity(ent);
 	}
 	return Plugin_Stop;
-}
-
-public Action Timer_DeleteParticle(Handle timer, any entRef)
-{
-	int ent = EntRefToEntIndex(entRef);
-	if (ent != INVALID_ENT_REFERENCE && IsValidEntity(ent))
-	{
-		AcceptEntityInput(ent, "Stop");
-		RemoveEntity(ent);
-	}
-	return Plugin_Stop;
-}
-
-void PrecacheParticle(const char[] particlename)
-{
-	int particle = CreateEntityByName("info_particle_system");
-	if (particle != -1)
-	{
-		DispatchKeyValue(particle, "effect_name", particlename);
-		DispatchSpawn(particle);
-		ActivateEntity(particle);
-		AcceptEntityInput(particle, "Start");
-		CreateTimer(0.1, Timer_DeleteParticle, EntIndexToEntRef(particle), TIMER_FLAG_NO_MAPCHANGE);
-	}
-}
-
-void ShowParticle(const float pos[3], const float ang[3], const char[] particlename, float time)
-{
-	int particle = CreateEntityByName("info_particle_system");
-	if (particle != -1)
-	{
-		DispatchKeyValue(particle, "effect_name", particlename);
-		DispatchSpawn(particle);
-		ActivateEntity(particle);
-		TeleportEntity(particle, pos, ang, NULL_VECTOR);
-		AcceptEntityInput(particle, "Start");
-		CreateTimer(time, Timer_DeleteParticle, EntIndexToEntRef(particle), TIMER_FLAG_NO_MAPCHANGE);
-	}
 }
 
 void ShowMuzzleFlash(const float pos[3], const float angle[3])

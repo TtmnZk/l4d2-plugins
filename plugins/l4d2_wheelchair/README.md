@@ -1,4 +1,4 @@
-# 电动轮椅载具 (`l4d2_wheelchair`) v1.2.0 使用说明
+# 电动轮椅载具 (`l4d2_wheelchair`) v1.2.1 使用说明
 
 一款专为 **Left 4 Dead 2** 打造的纯 SourcePawn（SM 1.12+）零下载载具插件。使用游戏原版内置医院轮椅模型（`models/props_unique/wheelchair01.mdl`）与全部原版音效粒子，**原生客户端预测满帧丝滑第一人称持枪驾驶、轮椅正前方实时绑定鼠标准星**，支持安全屋按生还者独立概率刷新（默认每人每回合 `10%` 概率，每回合最多 `2` 辆）与聊天指令召唤，具备轻按 `Shift` 开关氮气冲刺、移动/冲刺 `Space` 弹跳、车头大灯、喇叭车铃、高速撞击碾压与战损爆车等完整机制。
 
@@ -29,7 +29,7 @@
 sm plugins reload l4d2_wheelchair
 ```
 
-执行 `sm plugins list` 看到 `[L4D2] Electric Wheelchair`（`1.2.0`）即表示加载成功。
+执行 `sm plugins list` 看到 `[L4D2] Electric Wheelchair`（`1.2.1`）即表示加载成功。
 
 ---
 
@@ -116,6 +116,11 @@ sm plugins reload l4d2_wheelchair
   l4d2_wheelchair_horn_type "1"
   l4d2_wheelchair_autospawn "0"
   ```
+
+## 1.2.1 行为变化
+
+- 可选使用 Left 4 DHooks 检查开局生还者位置和轮椅最终落点。若无人处于可识别的起始安全屋，仅在确认无人离开起始区域时回退到附近选点。手动召唤不受此限制。
+- 缺少位置接口时沿用附近选点。粒子预缓存优先使用 `L4D_PrecacheParticle`，缺少该接口时使用临时实体。从仓库编译时需添加 `-i shared/include`。
 
 ## 1.2.0 行为变化
 
