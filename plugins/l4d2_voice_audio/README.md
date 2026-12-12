@@ -1,7 +1,7 @@
 # L4D2 Voice Audio (`l4d2_voice_audio`)
 
 一款适用于 **Left 4 Dead 2** 的 AlliedModders 标准格式服务端插件（SourcePawn 主插件 + 跨平台 C++ SourceMod 扩展）。
-可将 **网易云音乐**、**osu! 官网谱面试听**、**Bilibili 视频音频** 以及 **MP3 / OGG / M4A 直链** 直接通过 L4D2 内置连麦语音通道（`vaudio_speex` + `SVC_VoiceData`）实时播放给服内玩家。
+可将 **网易云音乐**、**osu! 官网谱面试听**、**Bilibili 视频音频** 以及 **MP3 / OGG / M4A 直链** 直接通过 L4D2 内置连麦语音通道（`vaudio_speex` + `SVC_VoiceData`）播放给服内玩家。
 
 ## 核心特性
 
@@ -54,7 +54,6 @@ addons/
 ```cfg
 sv_voiceenable 1
 sv_voicecodec vaudio_speex
-sv_voicequality 5
 ```
 
 > **提示**：玩家客户端若设置了 `voice_enable 0` 或 `voice_scale 0` 将听不到任何游戏内语音。请确认游戏设置里开启了语音接收音量（控制台可执行 `voice_enable 1; voice_scale 1`）。
@@ -73,7 +72,7 @@ sv_voicequality 5
 | `!skip` | `sm_skip` | 点歌者/管理员秒切，其他人投票 | 跳过当前播放的歌曲 |
 | `!stop` | `sm_stop` | 管理员 (`ADMFLAG_GENERIC`) | 立即停止播放并清空队列 |
 | `!queue` | `sm_queue` | 所有玩家 | 查看当前播放与待播队列 |
-| `!vol <0.1~2.0>` | `sm_vol` | 管理员 (`ADMFLAG_GENERIC`) | 实时调整播放音量 |
+| `!vol <0.05~2.0>` | `sm_vol` | 管理员 (`ADMFLAG_GENERIC`) | 实时调整播放音量 |
 | `!muteradio` / `!nomusic` | `sm_muteradio` / `sm_nomusic` | 所有玩家 | 个人开关点歌声音（不影响听队友开麦） |
 | `!radiohelp` | `sm_radiohelp` | 所有玩家 | 查看指令帮助 |
 
@@ -118,6 +117,25 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build_windows.ps1
 
 ---
 
-## 音质与兼容说明
-- L4D2 引擎内置语音仅支持 `vaudio_speex`（默认 11025Hz 单声道，可通过 `sm_voiceaudio_samplerate` 在 `8000`～`11025` 间微调），音质为清晰可辨的语音通道级别。
-- 插件主路径通过标准 `INetChannel::SendNetMsg` 构造并发送 `SVC_VoiceData`，不强依赖易失效的引擎函数 Hook 特征码，跨平台稳定性更高。
+## 1.4.0 音质与兼容说明
+
+- 播放继续使用原版游戏语音。SpeexDSP 质量 9 的带限重采样先过滤混叠，随后对过高峰值做软限幅，最后由游戏的 Speex 编码器压缩。高频、声道和压缩损失仍受客户端限制。
+- 语音时钟固定为 11025 Hz、单声道。保留旧参数 `sm_voiceaudio_samplerate` 和 native 的参数位置。建议 `sm_voiceaudio_quality 5`、`sm_voiceaudio_volume 0.70`。质量调整对下一首生效，音量在已缓冲的约半秒音频播完后生效。
+- 每首歌在后台完整下载后开始解码。文件上限为 48 MiB。B 站优先高码率 AAC-LC，候选地址下载或解码失败后尝试下一个。切歌和停止不等待网络。关闭 `sm_voiceaudio_enable` 会停止当前曲目并清空队列。
+- 优先借用游戏中机器人的语音槽，其次使用空槽。所有服务器槽位都是真人时暂停发送，出现空槽或机器人后继续。个人静音不影响队友开麦。
+- Windows 静态链接 libcurl 并使用 Schannel。Linux 使用系统的 32 位 libcurl。只允许直连公网 HTTP(S)，逐次检查连接地址，不使用系统代理。自建音源需提供可直连的公网地址。保留 `sm_voiceaudio_allow_direct 1` 可限制直链权限为管理员。
+- 更新时请同时替换扩展、SMX、翻译文件并重启服务器。运行配置位于 `cfg/sourcemod/l4d2_voice_audio.cfg`，已有配置可以保留。
+
+## 离线回归测试
+
+在常规构建使用的 CMake 配置命令中追加 `-DVOICE_AUDIO_TESTS=ON`，构建 `voice_audio_tests` 目标。测试会使用模拟网络，检查解码、频带、时长和取消行为。以下示例在测试目录中生成两秒的双声道测试信号，FFmpeg 只用于生成测试数据。
+
+```sh
+ffmpeg -f lavfi -i sine=frequency=9000:sample_rate=44100:duration=2 -ac 2 -b:a 160k 9.mp3
+ffmpeg -f lavfi -i sine=frequency=1000:sample_rate=48000:duration=2 -ac 2 -b:a 160k 1.ogg
+ffmpeg -f lavfi -i sine=frequency=1000:sample_rate=44100:duration=2 -ac 2 -b:a 160k 1.m4a
+ffmpeg -f lavfi -i sine=frequency=1000:sample_rate=44100:duration=2 -ac 2 -b:a 160k 1.mp3
+./voice_audio_tests 9.mp3 1.ogg 1.m4a 1.mp3
+```
+
+Windows 可在末尾追加本机 L4D2 的 `bin` 目录绝对路径以测试真实编码器、语音时钟和 DLL 引用计数。

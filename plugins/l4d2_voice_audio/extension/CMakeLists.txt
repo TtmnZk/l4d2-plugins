@@ -37,6 +37,37 @@ set(FAAD_BUNDLED_MODE ON CACHE BOOL "" FORCE)
 set(FAAD_BUILD_CLI OFF CACHE BOOL "" FORCE)
 add_subdirectory("${FAAD2_DIR}" faad2_build EXCLUDE_FROM_ALL)
 
+if(POLICY CMP0135)
+    cmake_policy(SET CMP0135 NEW)
+endif()
+include(FetchContent)
+FetchContent_Declare(speexdsp
+    URL https://downloads.xiph.org/releases/speex/speexdsp-1.2.1.tar.gz
+    URL_HASH SHA256=8c777343e4a6399569c72abc38a95b24db56882c83dbdb6c6424a5f4aeb54d3d
+)
+FetchContent_MakeAvailable(speexdsp)
+add_library(voice_resampler STATIC "${speexdsp_SOURCE_DIR}/libspeexdsp/resample.c")
+target_include_directories(voice_resampler PUBLIC "${speexdsp_SOURCE_DIR}/include/speex")
+target_compile_definitions(voice_resampler PUBLIC OUTSIDE_SPEEX RANDOM_PREFIX=voiceaudio PRIVATE FLOATING_POINT)
+
+if(WIN32)
+    set(BUILD_CURL_EXE OFF CACHE BOOL "" FORCE)
+    set(BUILD_STATIC_LIBS ON CACHE BOOL "" FORCE)
+    set(CURL_USE_SCHANNEL ON CACHE BOOL "" FORCE)
+    set(CURL_STATIC_CRT ON CACHE BOOL "" FORCE)
+    set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
+    set(BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+    set(BUILD_LIBCURL_DOCS OFF CACHE BOOL "" FORCE)
+    set(BUILD_MISC_DOCS OFF CACHE BOOL "" FORCE)
+    set(CURL_USE_LIBPSL OFF CACHE BOOL "" FORCE)
+    set(CURL_ZLIB OFF CACHE BOOL "" FORCE)
+    FetchContent_Declare(curl
+        URL https://curl.se/download/curl-8.24.0.tar.gz
+        URL_HASH SHA256=879678355aba249bff88332d297dae28c606dbd435720faa52d166c2abf15ef4
+    )
+    FetchContent_MakeAvailable(curl)
+endif()
+
 set(EXTENSION_SOURCES
     extension.cpp
     audio_streamer.cpp
@@ -58,7 +89,9 @@ endif()
 
 add_library(voice_audio SHARED ${EXTENSION_SOURCES})
 
+target_link_libraries(voice_audio PRIVATE voice_resampler)
 set_target_properties(voice_audio PROPERTIES
+    SKIP_BUILD_RPATH TRUE
     PREFIX ""
     OUTPUT_NAME "voice_audio.ext.2.l4d2"
 )
@@ -106,7 +139,7 @@ if(WIN32)
 
     target_link_libraries(voice_audio PRIVATE
         faad
-        winhttp
+        CURL::libcurl_static
         ws2_32
     )
     if(HL2_TIER0_LIB)
@@ -176,4 +209,17 @@ else()
         pthread
         m
     )
+endif()
+
+option(VOICE_AUDIO_TESTS "Build the offline audio regression test" OFF)
+if(VOICE_AUDIO_TESTS)
+    add_executable(voice_audio_tests tests/regression.cpp audio_decoder.cpp
+        stb_vorbis_wrapper.c audio_streamer.cpp voice_encoder.cpp)
+    target_include_directories(voice_audio_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(voice_audio_tests PRIVATE voice_resampler faad)
+    if(WIN32)
+        target_compile_definitions(voice_audio_tests PRIVATE NOMINMAX _CRT_SECURE_NO_WARNINGS)
+    else()
+        target_link_libraries(voice_audio_tests PRIVATE dl pthread m)
+    endif()
 endif()

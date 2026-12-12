@@ -3,7 +3,7 @@
 
 #define SMEXT_CONF_NAME         "L4D2 Voice Audio"
 #define SMEXT_CONF_DESCRIPTION  "Streams online MP3/OGG audio through L4D2 voice chat"
-#define SMEXT_CONF_VERSION      "1.0.0"
+#define SMEXT_CONF_VERSION      "1.4.0"
 #define SMEXT_CONF_AUTHOR       "L4D2 VoiceAudio"
 #define SMEXT_CONF_URL          "https://forums.alliedmods.net/"
 #define SMEXT_CONF_LOGTAG       "VOICEAUDIO"

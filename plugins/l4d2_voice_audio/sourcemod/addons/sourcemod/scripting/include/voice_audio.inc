@@ -19,7 +19,7 @@ enum VoiceAudioFinishReason
  *
  * @param url           HTTP/HTTPS audio URL.
  * @param volume        Output gain multiplier (recommended 0.1 - 2.0, default 0.7).
- * @param sampleRate    Target Speex encoder sample rate (8000 - 22050, default 11025).
+ * @param sampleRate    Legacy argument, playback uses the fixed 11025 Hz game voice clock.
  * @param maxSeconds    Maximum playback duration in seconds (default 300).
  * @return              True if background fetch task was queued, false if extension failed to start.
  */
@@ -62,7 +62,7 @@ native void VoiceAudio_SetClientMute(int client, bool mute);
 native bool VoiceAudio_GetClientMute(int client);
 
 /**
- * Sets the vaudio_speex encoder quality (1 - 5).
+ * Sets the vaudio_speex encoder quality (1 - 5) for the next track.
  */
 native void VoiceAudio_SetCodecQuality(int quality);
 

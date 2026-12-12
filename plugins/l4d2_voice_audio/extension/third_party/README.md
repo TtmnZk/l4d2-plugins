@@ -8,3 +8,8 @@ These two public-domain / MIT single-file audio decoders are downloaded automati
   `https://raw.githubusercontent.com/nothings/stb/master/stb_vorbis.c`
 
 If building offline, place both files directly in this directory (`extension/third_party/`).
+
+CMake verifies and builds the standalone resampler from SpeexDSP 1.2.1 on
+both platforms. Windows also builds static curl 8.24.0 with Schannel.
+For offline builds set FETCHCONTENT_SOURCE_DIR_SPEEXDSP and, on Windows,
+FETCHCONTENT_SOURCE_DIR_CURL to the corresponding extracted source trees.

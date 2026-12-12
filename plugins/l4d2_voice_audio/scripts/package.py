@@ -28,6 +28,7 @@ DIST_DIR = os.path.join(ROOT, "dist")
 
 COMMON_FILES = [
     ("README.md", "README.md"),
+    ("sourcemod/addons/sourcemod/extensions/voice_audio.NOTICES.txt", "addons/sourcemod/extensions/voice_audio.NOTICES.txt"),
     ("sourcemod/addons/sourcemod/extensions/voice_audio.autoload", "addons/sourcemod/extensions/voice_audio.autoload"),
     ("sourcemod/addons/sourcemod/configs/l4d2_voice_audio.cfg", "addons/sourcemod/configs/l4d2_voice_audio.cfg"),
     ("sourcemod/addons/sourcemod/gamedata/l4d2_voice_audio.games.txt", "addons/sourcemod/gamedata/l4d2_voice_audio.games.txt"),

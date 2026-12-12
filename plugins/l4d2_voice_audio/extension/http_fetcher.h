@@ -18,8 +18,7 @@ struct HttpFetchResult
 };
 
 /**
- * Validates that URL uses http:// or https:// and does not target loopback,
- * private LAN, or link-local addresses (SSRF defense).
+ * Syntax check only. The transport checks each socket address before connecting.
  */
 bool ValidateExternalHttpUrl(const std::string &url, std::string &errOut);
 

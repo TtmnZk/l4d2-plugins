@@ -4,22 +4,22 @@
 #include <cctype>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
-#include <winhttp.h>
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #else
 #include <arpa/inet.h>
-#include <curl/curl.h>
 #include <netdb.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #endif
+#include <curl/curl.h>
 
 namespace
 {
@@ -47,6 +47,7 @@ namespace
 			return true;
 		if (b0 == 192 && b1 == 168)
 			return true;
+		if ((b0 == 198 && (b1 == 18 || b1 == 19)) || (b0 == 192 && b1 == 0)) return true;
 		if (b0 >= 224)
 			return true;
 		return false;
@@ -55,22 +56,6 @@ namespace
 	bool IsBlockedIPv6(const struct in6_addr &addr)
 	{
 		const uint8_t *b = addr.s6_addr;
-		bool allZero = true;
-		for (int i = 0; i < 15; ++i)
-		{
-			if (b[i] != 0)
-			{
-				allZero = false;
-				break;
-			}
-		}
-		if (allZero && (b[15] == 0 || b[15] == 1))
-			return true;
-		if ((b[0] & 0xFE) == 0xFC)
-			return true;
-		if (b[0] == 0xFE && (b[1] & 0xC0) == 0x80)
-			return true;
-
 		bool ipv4Mapped = true;
 		for (int i = 0; i < 10; ++i)
 		{
@@ -86,7 +71,9 @@ namespace
 			               (uint32_t(b[14]) << 8) | uint32_t(b[15]);
 			return IsBlockedIPv4(ip4);
 		}
-		return false;
+		// Global unicast only, excluding 6to4 and Teredo.
+		return (b[0] & 0xe0) != 0x20 || (b[0] == 0x20 && (b[1] == 2 ||
+			(b[1] == 1 && b[2] == 0 && b[3] == 0)));
 	}
 
 	bool ExtractHostAndPort(const std::string &url, std::string &scheme, std::string &host, uint16_t &port, std::string &pathAndQuery)
@@ -151,73 +138,22 @@ namespace
 		return !host.empty();
 	}
 
-	bool CheckHostNotPrivate(const std::string &host, std::string &errOut)
+	// Check the actual destination, including redirects and each DNS fallback.
+	curl_socket_t OpenPublicSocket(void *, curlsocktype purpose, curl_sockaddr *address)
 	{
-		std::string lowerHost = ToLowerAscii(host);
-		if (lowerHost == "localhost" || lowerHost == "localhost.localdomain" ||
-			(lowerHost.size() > 10 && lowerHost.substr(lowerHost.size() - 10) == ".localhost"))
+		if (purpose != CURLSOCKTYPE_IPCXN) return CURL_SOCKET_BAD;
+		if (address->family == AF_INET)
 		{
-			errOut = "Blocked local hostname";
-			return false;
+			auto ip = reinterpret_cast<const sockaddr_in *>(&address->addr);
+			if (IsBlockedIPv4(ntohl(ip->sin_addr.s_addr))) return CURL_SOCKET_BAD;
 		}
-
-#ifdef _WIN32
-		struct WinsockGuard
+		else if (address->family == AF_INET6)
 		{
-			bool active = false;
-			WinsockGuard()
-			{
-				WSADATA wsa;
-				active = (WSAStartup(MAKEWORD(2, 2), &wsa) == 0);
-			}
-			~WinsockGuard()
-			{
-				if (active) WSACleanup();
-			}
-		} wsaGuard;
-#endif
-
-		struct addrinfo hints {};
-		hints.ai_family = AF_UNSPEC;
-		hints.ai_socktype = SOCK_STREAM;
-
-		struct addrinfo *res = nullptr;
-		if (getaddrinfo(host.c_str(), nullptr, &hints, &res) != 0 || res == nullptr)
-		{
-			return true;
+			auto ip = reinterpret_cast<const sockaddr_in6 *>(&address->addr);
+			if (IsBlockedIPv6(ip->sin6_addr)) return CURL_SOCKET_BAD;
 		}
-
-		bool blocked = false;
-		for (struct addrinfo *p = res; p != nullptr; p = p->ai_next)
-		{
-			if (p->ai_family == AF_INET)
-			{
-				auto *sin = reinterpret_cast<struct sockaddr_in *>(p->ai_addr);
-				uint32_t ip4 = ntohl(sin->sin_addr.s_addr);
-				if (IsBlockedIPv4(ip4))
-				{
-					blocked = true;
-					break;
-				}
-			}
-			else if (p->ai_family == AF_INET6)
-			{
-				auto *sin6 = reinterpret_cast<struct sockaddr_in6 *>(p->ai_addr);
-				if (IsBlockedIPv6(sin6->sin6_addr))
-				{
-					blocked = true;
-					break;
-				}
-			}
-		}
-		freeaddrinfo(res);
-
-		if (blocked)
-		{
-			errOut = "Blocked private/loopback IP address";
-			return false;
-		}
-		return true;
+		else return CURL_SOCKET_BAD;
+		return socket(address->family, address->socktype, address->protocol);
 	}
 
 	std::string PickEffectiveReferer(const std::string &host, const std::string &explicitReferer)
@@ -255,378 +191,14 @@ bool ValidateExternalHttpUrl(const std::string &url, std::string &errOut)
 		return false;
 	}
 
-	return CheckHostNotPrivate(host, errOut);
-}
-
-#ifdef _WIN32
-
-namespace
-{
-	std::wstring Utf8ToWide(const std::string &s)
+	if (url.size() > 8192 || url.find_first_of("\r\n\\") != std::string::npos ||
+		url.find('\0') != std::string::npos || ToLowerAscii(host) == "localhost")
 	{
-		if (s.empty()) return {};
-		int len = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), static_cast<int>(s.size()), nullptr, 0);
-		if (len <= 0) return {};
-		std::wstring out(static_cast<size_t>(len), L'\0');
-		MultiByteToWideChar(CP_UTF8, 0, s.c_str(), static_cast<int>(s.size()), &out[0], len);
-		return out;
-	}
-
-	std::string WideToUtf8(const std::wstring &w)
-	{
-		if (w.empty()) return {};
-		int len = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
-		if (len <= 0) return {};
-		std::string out(static_cast<size_t>(len), '\0');
-		WideCharToMultiByte(CP_UTF8, 0, w.c_str(), static_cast<int>(w.size()), &out[0], len, nullptr, nullptr);
-		return out;
-	}
-
-	std::string QueryFinalUrlWinHttp(HINTERNET hRequest)
-	{
-		DWORD bytes = 0;
-		WinHttpQueryOption(hRequest, WINHTTP_OPTION_URL, nullptr, &bytes);
-		if (GetLastError() != ERROR_INSUFFICIENT_BUFFER || bytes < sizeof(wchar_t))
-		{
-			return {};
-		}
-		std::wstring buf(bytes / sizeof(wchar_t), L'\0');
-		if (!WinHttpQueryOption(hRequest, WINHTTP_OPTION_URL, &buf[0], &bytes))
-		{
-			return {};
-		}
-		while (!buf.empty() && buf.back() == L'\0')
-		{
-			buf.pop_back();
-		}
-		return WideToUtf8(buf);
-	}
-} // namespace
-
-HttpFetchResult FetchUrlToMemory(
-	const std::string &url,
-	size_t maxBytes,
-	const std::atomic<bool> &cancelFlag,
-	const std::string &referer,
-	const std::string &cookie)
-{
-	HttpFetchResult result;
-	if (!ValidateExternalHttpUrl(url, result.error))
-	{
-		return result;
-	}
-
-	std::string scheme, host, pathAndQuery;
-	uint16_t port = 0;
-	if (!ExtractHostAndPort(url, scheme, host, port, pathAndQuery))
-	{
-		result.error = "Invalid URL";
-		return result;
-	}
-
-	HINTERNET hSession = WinHttpOpen(
-		L"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-		WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
-		WINHTTP_NO_PROXY_NAME,
-		WINHTTP_NO_PROXY_BYPASS,
-		0
-	);
-	if (!hSession)
-	{
-		result.error = "WinHttpOpen failed";
-		return result;
-	}
-
-	WinHttpSetTimeouts(hSession, 10000, 10000, 15000, 30000);
-
-	DWORD redirectPolicy = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS;
-	WinHttpSetOption(hSession, WINHTTP_OPTION_REDIRECT_POLICY, &redirectPolicy, sizeof(redirectPolicy));
-
-	std::wstring wHost = Utf8ToWide(host);
-	std::wstring wPath = Utf8ToWide(pathAndQuery);
-
-	HINTERNET hConnect = WinHttpConnect(hSession, wHost.c_str(), port, 0);
-	if (!hConnect)
-	{
-		WinHttpCloseHandle(hSession);
-		result.error = "WinHttpConnect failed";
-		return result;
-	}
-
-	DWORD flags = (scheme == "https") ? WINHTTP_FLAG_SECURE : 0;
-	HINTERNET hRequest = WinHttpOpenRequest(
-		hConnect, L"GET", wPath.c_str(), nullptr,
-		WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, flags
-	);
-	if (!hRequest)
-	{
-		WinHttpCloseHandle(hConnect);
-		WinHttpCloseHandle(hSession);
-		result.error = "WinHttpOpenRequest failed";
-		return result;
-	}
-
-	std::string effRef = PickEffectiveReferer(host, referer);
-	std::wstring wHeaders = L"Referer: " + Utf8ToWide(effRef) + L"\r\n";
-	if (!cookie.empty())
-	{
-		wHeaders += L"Cookie: " + Utf8ToWide(cookie) + L"\r\n";
-	}
-	BOOL sent = WinHttpSendRequest(
-		hRequest, wHeaders.c_str(), static_cast<DWORD>(-1),
-		WINHTTP_NO_REQUEST_DATA, 0, 0, 0
-	);
-	if (!sent || !WinHttpReceiveResponse(hRequest, nullptr))
-	{
-		DWORD err = GetLastError();
-		WinHttpCloseHandle(hRequest);
-		WinHttpCloseHandle(hConnect);
-		WinHttpCloseHandle(hSession);
-		result.error = "HTTP request failed (WinHTTP error " + std::to_string(err) + ")";
-		return result;
-	}
-
-	result.finalUrl = QueryFinalUrlWinHttp(hRequest);
-
-	DWORD statusCode = 0;
-	DWORD statusSize = sizeof(statusCode);
-	WinHttpQueryHeaders(
-		hRequest,
-		WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-		WINHTTP_HEADER_NAME_BY_INDEX,
-		&statusCode,
-		&statusSize,
-		WINHTTP_NO_HEADER_INDEX
-	);
-	result.statusCode = static_cast<long>(statusCode);
-
-	if (statusCode < 200 || statusCode >= 300)
-	{
-		WinHttpCloseHandle(hRequest);
-		WinHttpCloseHandle(hConnect);
-		WinHttpCloseHandle(hSession);
-		result.error = "HTTP status " + std::to_string(statusCode);
-		return result;
-	}
-
-	if (maxBytes == 0)
-	{
-		result.success = true;
-		WinHttpCloseHandle(hRequest);
-		WinHttpCloseHandle(hConnect);
-		WinHttpCloseHandle(hSession);
-		return result;
-	}
-
-	while (!cancelFlag.load(std::memory_order_relaxed))
-	{
-		DWORD avail = 0;
-		if (!WinHttpQueryDataAvailable(hRequest, &avail))
-		{
-			result.error = "WinHttpQueryDataAvailable failed";
-			break;
-		}
-		if (avail == 0)
-		{
-			result.success = true;
-			break;
-		}
-
-		if (result.body.size() + avail > maxBytes)
-		{
-			result.tooLarge = true;
-			result.error = "Audio file exceeds max size limit";
-			break;
-		}
-
-		size_t oldSize = result.body.size();
-		result.body.resize(oldSize + avail);
-		DWORD readBytes = 0;
-		if (!WinHttpReadData(hRequest, result.body.data() + oldSize, avail, &readBytes))
-		{
-			result.error = "WinHttpReadData failed";
-			break;
-		}
-		result.body.resize(oldSize + readBytes);
-	}
-
-	WinHttpCloseHandle(hRequest);
-	WinHttpCloseHandle(hConnect);
-	WinHttpCloseHandle(hSession);
-
-	if (cancelFlag.load(std::memory_order_relaxed))
-	{
-		result.success = false;
-		result.error = "Cancelled";
-	}
-	return result;
-}
-
-bool ResolveRedirectLocation(
-	const std::string &url,
-	const std::atomic<bool> &cancelFlag,
-	std::string &finalUrlOut,
-	std::string &errOut)
-{
-	HttpFetchResult res = FetchUrlToMemory(url, 0, cancelFlag, "https://www.bilibili.com/");
-	if (!res.success)
-	{
-		errOut = res.error;
-		return false;
-	}
-	finalUrlOut = res.finalUrl.empty() ? url : res.finalUrl;
-	return true;
-}
-
-bool FetchResponseCookies(
-	const std::string &url,
-	const std::atomic<bool> &cancelFlag,
-	std::string &cookieOut,
-	std::string &errOut)
-{
-	cookieOut.clear();
-	errOut.clear();
-
-	if (!ValidateExternalHttpUrl(url, errOut))
-	{
-		return false;
-	}
-
-	std::string scheme, host, pathAndQuery;
-	uint16_t port = 0;
-	if (!ExtractHostAndPort(url, scheme, host, port, pathAndQuery))
-	{
-		errOut = "Invalid URL";
-		return false;
-	}
-
-	if (cancelFlag.load(std::memory_order_relaxed))
-	{
-		errOut = "Cancelled";
-		return false;
-	}
-
-	HINTERNET hSession = WinHttpOpen(
-		L"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-		WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
-		WINHTTP_NO_PROXY_NAME,
-		WINHTTP_NO_PROXY_BYPASS,
-		0
-	);
-	if (!hSession)
-	{
-		errOut = "WinHttpOpen failed";
-		return false;
-	}
-
-	WinHttpSetTimeouts(hSession, 10000, 10000, 10000, 15000);
-	DWORD redirectPolicy = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS;
-	WinHttpSetOption(hSession, WINHTTP_OPTION_REDIRECT_POLICY, &redirectPolicy, sizeof(redirectPolicy));
-
-	std::wstring wHost = Utf8ToWide(host);
-	std::wstring wPath = Utf8ToWide(pathAndQuery);
-
-	HINTERNET hConnect = WinHttpConnect(hSession, wHost.c_str(), port, 0);
-	if (!hConnect)
-	{
-		WinHttpCloseHandle(hSession);
-		errOut = "WinHttpConnect failed";
-		return false;
-	}
-
-	DWORD flags = (scheme == "https") ? WINHTTP_FLAG_SECURE : 0;
-	HINTERNET hRequest = WinHttpOpenRequest(
-		hConnect, L"HEAD", wPath.c_str(), nullptr,
-		WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, flags
-	);
-	if (!hRequest)
-	{
-		WinHttpCloseHandle(hConnect);
-		WinHttpCloseHandle(hSession);
-		errOut = "WinHttpOpenRequest failed";
-		return false;
-	}
-
-	BOOL sent = WinHttpSendRequest(
-		hRequest, WINHTTP_NO_ADDITIONAL_HEADERS, 0,
-		WINHTTP_NO_REQUEST_DATA, 0, 0, 0
-	);
-	if (!sent || !WinHttpReceiveResponse(hRequest, nullptr))
-	{
-		DWORD err = GetLastError();
-		WinHttpCloseHandle(hRequest);
-		WinHttpCloseHandle(hConnect);
-		WinHttpCloseHandle(hSession);
-		errOut = "Cookie request failed (WinHTTP error " + std::to_string(err) + ")";
-		return false;
-	}
-
-	DWORD headerIndex = 0;
-	for (;;)
-	{
-		DWORD size = 0;
-		WinHttpQueryHeaders(
-			hRequest,
-			WINHTTP_QUERY_SET_COOKIE,
-			WINHTTP_HEADER_NAME_BY_INDEX,
-			nullptr,
-			&size,
-			&headerIndex
-		);
-		DWORD err = GetLastError();
-		if (err == ERROR_WINHTTP_HEADER_NOT_FOUND || err != ERROR_INSUFFICIENT_BUFFER || size < sizeof(wchar_t))
-		{
-			break;
-		}
-
-		std::wstring wVal(size / sizeof(wchar_t), L'\0');
-		if (!WinHttpQueryHeaders(
-			hRequest,
-			WINHTTP_QUERY_SET_COOKIE,
-			WINHTTP_HEADER_NAME_BY_INDEX,
-			&wVal[0],
-			&size,
-			&headerIndex))
-		{
-			break;
-		}
-		while (!wVal.empty() && wVal.back() == L'\0')
-		{
-			wVal.pop_back();
-		}
-
-		std::string val = WideToUtf8(wVal);
-		size_t semi = val.find(';');
-		if (semi != std::string::npos)
-		{
-			val.resize(semi);
-		}
-		size_t first = 0;
-		while (first < val.size() && (val[first] == ' ' || val[first] == '\t')) ++first;
-		size_t last = val.size();
-		while (last > first && (val[last - 1] == ' ' || val[last - 1] == '\t')) --last;
-		val = val.substr(first, last - first);
-
-		if (!val.empty() && val.find('=') != std::string::npos)
-		{
-			if (!cookieOut.empty()) cookieOut += "; ";
-			cookieOut += val;
-		}
-	}
-
-	WinHttpCloseHandle(hRequest);
-	WinHttpCloseHandle(hConnect);
-	WinHttpCloseHandle(hSession);
-
-	if (cookieOut.empty())
-	{
-		errOut = "No cookies returned";
+		errOut = "Invalid or local URL";
 		return false;
 	}
 	return true;
 }
-
-#else // Linux / libcurl
 
 namespace
 {
@@ -651,13 +223,14 @@ namespace
 			// Discard body when resolving redirects
 			return total;
 		}
-		if (ctx->body->size() + total > ctx->maxBytes)
+		if (total > ctx->maxBytes - ctx->body->size())
 		{
 			ctx->tooLarge = true;
 			return 0;
 		}
 		const uint8_t *bytes = reinterpret_cast<const uint8_t *>(ptr);
-		ctx->body->insert(ctx->body->end(), bytes, bytes + total);
+		try { ctx->body->insert(ctx->body->end(), bytes, bytes + total); }
+		catch (...) { return 0; }
 		return total;
 	}
 
@@ -668,9 +241,11 @@ namespace
 	}
 
 	size_t CurlSetCookieHeaderCallback(char *buffer, size_t size, size_t nitems, void *userdata)
+	try
 	{
 		size_t total = size * nitems;
 		auto *cookieOut = reinterpret_cast<std::string *>(userdata);
+		if (total > 16384 - cookieOut->size()) return 0;
 		std::string line(buffer, total);
 		std::string lower = ToLowerAscii(line);
 		if (lower.rfind("set-cookie:", 0) == 0)
@@ -688,178 +263,129 @@ namespace
 			val = val.substr(first, last - first);
 			if (!val.empty() && val.find('=') != std::string::npos)
 			{
+				if (val.size() + 2 > 16384 - cookieOut->size()) return 0;
 				if (!cookieOut->empty()) *cookieOut += "; ";
 				*cookieOut += val;
 			}
 		}
 		return total;
 	}
+
+	catch (...) { return 0; }
+
+	HttpFetchResult Request(std::string url, size_t limit, const std::atomic<bool> &cancel,
+		const std::string &referer, const std::string &cookie, std::string *cookiesOut)
+	{
+		HttpFetchResult result;
+		struct CurlRuntime
+		{
+			const bool ready = curl_global_init(CURL_GLOBAL_DEFAULT) == CURLE_OK;
+			~CurlRuntime() { if (ready) curl_global_cleanup(); }
+		};
+		thread_local CurlRuntime runtime;
+		using CurlPtr = std::unique_ptr<CURL, decltype(&curl_easy_cleanup)>;
+		CurlPtr handle(runtime.ready ? curl_easy_init() : nullptr, curl_easy_cleanup);
+		auto *curl = handle.get();
+		if (!curl ||
+			curl_easy_setopt(curl, CURLOPT_PROXY, "") != CURLE_OK ||
+			curl_easy_setopt(curl, CURLOPT_OPENSOCKETFUNCTION, OpenPublicSocket) != CURLE_OK ||
+#if LIBCURL_VERSION_NUM >= 0x075500
+			curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, "http,https") != CURLE_OK ||
+#else
+			curl_easy_setopt(curl, CURLOPT_PROTOCOLS, CURLPROTO_HTTP | CURLPROTO_HTTPS) != CURLE_OK ||
+#endif
+			curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 0L) != CURLE_OK)
+		{
+			result.error = "Cannot initialize HTTP transport";
+			return result;
+		}
+
+		CurlWriteCtx ctx{ &result.body, limit, &cancel, false };
+		curl_easy_setopt(curl, CURLOPT_USERAGENT, "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36");
+		curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 8L);
+		curl_easy_setopt(curl, CURLOPT_TIMEOUT, cookiesOut ? 15L : 60L);
+		curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+		curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, CurlWriteCallback);
+		curl_easy_setopt(curl, CURLOPT_WRITEDATA, &ctx);
+		curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, CurlProgressCallback);
+		curl_easy_setopt(curl, CURLOPT_XFERINFODATA, const_cast<std::atomic<bool> *>(&cancel));
+		curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
+		if (cookiesOut)
+		{
+			curl_easy_setopt(curl, CURLOPT_NOBODY, 1L);
+			curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, CurlSetCookieHeaderCallback);
+			curl_easy_setopt(curl, CURLOPT_HEADERDATA, cookiesOut);
+		}
+
+		for (int hop = 0; hop <= 8; ++hop)
+		{
+			if (cancel.load()) { result.error = "Cancelled"; break; }
+			if (!ValidateExternalHttpUrl(url, result.error)) break;
+			std::string scheme, host, path;
+			uint16_t port = 0;
+			ExtractHostAndPort(url, scheme, host, port, path);
+			result.body.clear();
+			result.finalUrl = url;
+			if (curl_easy_setopt(curl, CURLOPT_URL, url.c_str()) != CURLE_OK ||
+				curl_easy_setopt(curl, CURLOPT_COOKIE, hop || cookie.empty() ? nullptr : cookie.c_str()) != CURLE_OK)
+			{
+				result.error = "Invalid request";
+				break;
+			}
+			curl_easy_setopt(curl, CURLOPT_REFERER, PickEffectiveReferer(host, referer).c_str());
+			CURLcode rc = curl_easy_perform(curl);
+			curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &result.statusCode);
+			if (ctx.tooLarge)
+			{
+				result.tooLarge = true;
+				result.error = "Audio file exceeds max size limit";
+				break;
+			}
+			if (rc != CURLE_OK || cancel.load())
+			{
+				result.error = cancel.load() ? "Cancelled" : std::string("HTTP error: ") + curl_easy_strerror(rc);
+				break;
+			}
+			if (result.statusCode >= 200 && result.statusCode < 300)
+			{
+				result.success = true;
+				break;
+			}
+			char *next = nullptr;
+			if (!cookiesOut && result.statusCode >= 300 && result.statusCode < 400 && hop < 8 &&
+				curl_easy_getinfo(curl, CURLINFO_REDIRECT_URL, &next) == CURLE_OK && next)
+			{
+				url = next;
+				continue;
+			}
+			result.error = "HTTP status " + std::to_string(result.statusCode);
+			break;
+		}
+		return result;
+	}
 } // namespace
 
-HttpFetchResult FetchUrlToMemory(
-	const std::string &url,
-	size_t maxBytes,
-	const std::atomic<bool> &cancelFlag,
-	const std::string &referer,
-	const std::string &cookie)
+HttpFetchResult FetchUrlToMemory(const std::string &url, size_t maxBytes, const std::atomic<bool> &cancel,
+	const std::string &referer, const std::string &cookie)
 {
-	HttpFetchResult result;
-	if (!ValidateExternalHttpUrl(url, result.error))
-	{
-		return result;
-	}
-
-	std::string scheme, host, pathAndQuery;
-	uint16_t port = 0;
-	ExtractHostAndPort(url, scheme, host, port, pathAndQuery);
-	std::string effRef = PickEffectiveReferer(host, referer);
-
-	static bool curlInited = []() {
-		return curl_global_init(CURL_GLOBAL_DEFAULT) == 0;
-	}();
-	(void)curlInited;
-
-	CURL *curl = curl_easy_init();
-	if (!curl)
-	{
-		result.error = "curl_easy_init failed";
-		return result;
-	}
-
-	CurlWriteCtx ctx{ &result.body, maxBytes, &cancelFlag, false };
-
-	curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
-	curl_easy_setopt(curl, CURLOPT_USERAGENT, "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36");
-	curl_easy_setopt(curl, CURLOPT_REFERER, effRef.c_str());
-	if (!cookie.empty())
-	{
-		curl_easy_setopt(curl, CURLOPT_COOKIE, cookie.c_str());
-	}
-	curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
-	curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 8L);
-	curl_easy_setopt(curl, CURLOPT_PROTOCOLS, CURLPROTO_HTTP | CURLPROTO_HTTPS);
-	curl_easy_setopt(curl, CURLOPT_REDIR_PROTOCOLS, CURLPROTO_HTTP | CURLPROTO_HTTPS);
-	curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 10L);
-	curl_easy_setopt(curl, CURLOPT_TIMEOUT, 60L);
-	curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
-	curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, CurlWriteCallback);
-	curl_easy_setopt(curl, CURLOPT_WRITEDATA, &ctx);
-	curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, CurlProgressCallback);
-	curl_easy_setopt(curl, CURLOPT_XFERINFODATA, const_cast<std::atomic<bool> *>(&cancelFlag));
-	curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
-
-	CURLcode rc = curl_easy_perform(curl);
-	curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &result.statusCode);
-
-	char *effUrl = nullptr;
-	if (curl_easy_getinfo(curl, CURLINFO_EFFECTIVE_URL, &effUrl) == CURLE_OK && effUrl != nullptr)
-	{
-		result.finalUrl = effUrl;
-	}
-
-	if (ctx.tooLarge)
-	{
-		result.tooLarge = true;
-		result.error = "Audio file exceeds max size limit";
-	}
-	else if (cancelFlag.load(std::memory_order_relaxed))
-	{
-		result.error = "Cancelled";
-	}
-	else if (rc != CURLE_OK)
-	{
-		result.error = std::string("HTTP error: ") + curl_easy_strerror(rc);
-	}
-	else if (result.statusCode < 200 || result.statusCode >= 300)
-	{
-		result.error = "HTTP status " + std::to_string(result.statusCode);
-	}
-	else
-	{
-		result.success = true;
-	}
-
-	curl_easy_cleanup(curl);
-	return result;
+	return Request(url, maxBytes, cancel, referer, cookie, nullptr);
 }
 
-bool ResolveRedirectLocation(
-	const std::string &url,
-	const std::atomic<bool> &cancelFlag,
-	std::string &finalUrlOut,
-	std::string &errOut)
+bool ResolveRedirectLocation(const std::string &url, const std::atomic<bool> &cancel,
+	std::string &finalUrlOut, std::string &errOut)
 {
-	HttpFetchResult res = FetchUrlToMemory(url, 0, cancelFlag, "https://www.bilibili.com/");
-	if (!res.success)
-	{
-		errOut = res.error;
-		return false;
-	}
-	finalUrlOut = res.finalUrl.empty() ? url : res.finalUrl;
-	return true;
+	auto res = FetchUrlToMemory(url, 0, cancel, "https://www.bilibili.com/");
+	errOut = res.error;
+	finalUrlOut = res.finalUrl;
+	return res.success;
 }
 
-bool FetchResponseCookies(
-	const std::string &url,
-	const std::atomic<bool> &cancelFlag,
-	std::string &cookieOut,
-	std::string &errOut)
+bool FetchResponseCookies(const std::string &url, const std::atomic<bool> &cancel,
+	std::string &cookieOut, std::string &errOut)
 {
 	cookieOut.clear();
-	errOut.clear();
-
-	if (!ValidateExternalHttpUrl(url, errOut))
-	{
-		return false;
-	}
-
-	static bool curlInited = []() {
-		return curl_global_init(CURL_GLOBAL_DEFAULT) == 0;
-	}();
-	(void)curlInited;
-
-	CURL *curl = curl_easy_init();
-	if (!curl)
-	{
-		errOut = "curl_easy_init failed";
-		return false;
-	}
-
-	curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
-	curl_easy_setopt(curl, CURLOPT_USERAGENT, "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36");
-	curl_easy_setopt(curl, CURLOPT_NOBODY, 1L);
-	curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
-	curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 8L);
-	curl_easy_setopt(curl, CURLOPT_PROTOCOLS, CURLPROTO_HTTP | CURLPROTO_HTTPS);
-	curl_easy_setopt(curl, CURLOPT_REDIR_PROTOCOLS, CURLPROTO_HTTP | CURLPROTO_HTTPS);
-	curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 10L);
-	curl_easy_setopt(curl, CURLOPT_TIMEOUT, 15L);
-	curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
-	curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, CurlSetCookieHeaderCallback);
-	curl_easy_setopt(curl, CURLOPT_HEADERDATA, &cookieOut);
-	curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, CurlProgressCallback);
-	curl_easy_setopt(curl, CURLOPT_XFERINFODATA, const_cast<std::atomic<bool> *>(&cancelFlag));
-	curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
-
-	CURLcode rc = curl_easy_perform(curl);
-	curl_easy_cleanup(curl);
-
-	if (cancelFlag.load(std::memory_order_relaxed))
-	{
-		errOut = "Cancelled";
-		return false;
-	}
-	if (rc != CURLE_OK)
-	{
-		errOut = std::string("HTTP error: ") + curl_easy_strerror(rc);
-		return false;
-	}
-	if (cookieOut.empty())
-	{
-		errOut = "No cookies returned";
-		return false;
-	}
-	return true;
+	auto res = Request(url, 0, cancel, "", "", &cookieOut);
+	errOut = res.error;
+	if (res.success && cookieOut.empty()) errOut = "No cookies returned";
+	return res.success && !cookieOut.empty();
 }
-
-#endif

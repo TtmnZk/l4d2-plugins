@@ -286,12 +286,12 @@ bool ResolveBilibiliAudio(
 		return false;
 	}
 
-	// Sort: mp4a.40.2 (AAC-LC) first, then lowest bandwidth (smallest download for voice quality)
+	// Sort: mp4a.40.2 (AAC-LC) first, then highest bandwidth. Smaller tracks remain as fallbacks.
 	std::sort(tracks.begin(), tracks.end(), [](const DashAudioTrack &a, const DashAudioTrack &b) {
 		bool aLc = (a.codecs.find("mp4a.40.2") != std::string::npos);
 		bool bLc = (b.codecs.find("mp4a.40.2") != std::string::npos);
 		if (aLc != bLc) return aLc > bLc;
-		return a.bandwidth < b.bandwidth;
+		return a.bandwidth > b.bandwidth;
 	});
 
 	for (const auto &tr : tracks)

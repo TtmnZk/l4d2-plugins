@@ -23,39 +23,20 @@ namespace
 	IForward *g_FwdPlaybackStarted = nullptr;
 	IForward *g_FwdPlaybackFinished = nullptr;
 
-	int SelectSenderSlotForTarget(int targetClient, int maxClients)
+	// Never interleave music with a human microphone. Prefer an in-game bot.
+	int SelectSenderSlot()
 	{
-		int fallbackOther = -1;
-
-		for (int i = 1; i <= maxClients; ++i)
+		int vacant = -1;
+		for (int i = 1; i <= playerhelpers->GetMaxClients(); ++i)
 		{
-			if (i == targetClient)
-			{
-				continue;
-			}
-			IGamePlayer *p = playerhelpers->GetGamePlayer(i);
-			if (p != nullptr && p->IsConnected())
-			{
-				if (p->IsFakeClient())
-				{
-					return i - 1;
-				}
-				if (fallbackOther == -1)
-				{
-					fallbackOther = i - 1;
-				}
-			}
+			auto *player = playerhelpers->GetGamePlayer(i);
+			if (!player || !player->IsConnected()) vacant = i - 1;
+			else if (player->IsFakeClient() && player->IsInGame()) return i - 1;
 		}
-
-		if (fallbackOther != -1)
-		{
-			return fallbackOther;
-		}
-
-		return (targetClient == 1) ? 1 : 0;
+		return vacant;
 	}
 
-	void BroadcastEncodedFrame(const std::vector<uint8_t> &frameBytes)
+	void BroadcastEncodedFrame(const std::vector<uint8_t> &frameBytes, int sender)
 	{
 		if (engine == nullptr || frameBytes.empty() || frameBytes.size() > 512)
 		{
@@ -91,7 +72,7 @@ namespace
 			}
 
 			CVoiceDataMessage msg;
-			msg.m_nFromClient = SelectSenderSlotForTarget(i, maxClients);
+			msg.m_nFromClient = sender;
 			msg.m_bProximity = false;
 			msg.m_nLengthBits = bitLen;
 			msg.m_pData = frameBytes.data();
@@ -276,7 +257,8 @@ void VoiceAudioExtension::Hook_GameFrame(bool simulating)
 
 	std::vector<std::vector<uint8_t>> frames;
 	StreamEvent ev;
-	g_Streamer.Tick(frames, ev, 4);
+	const int sender = g_Streamer.IsPlaying() ? SelectSenderSlot() : -1;
+	g_Streamer.Tick(frames, ev, sender < 0 ? 0 : 4);
 
 	if (ev.hasStarted && g_FwdPlaybackStarted != nullptr)
 	{
@@ -287,7 +269,7 @@ void VoiceAudioExtension::Hook_GameFrame(bool simulating)
 
 	for (const auto &pkt : frames)
 	{
-		BroadcastEncodedFrame(pkt);
+		BroadcastEncodedFrame(pkt, sender);
 	}
 
 	if (ev.hasFinished && g_FwdPlaybackFinished != nullptr)

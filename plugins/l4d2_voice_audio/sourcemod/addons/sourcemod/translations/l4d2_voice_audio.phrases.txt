@@ -12,6 +12,12 @@
 		"zho"		"{G}[點歌]{D} 點歌功能目前已關閉。"
 		"chi"		"{G}[点歌]{D} 点歌功能当前已关闭。"
 	}
+	"Wait_Sender"
+	{
+		"en"		"{G}[Music]{D} Waiting for a free voice slot or bot."
+		"chi"		"{G}[点歌]{D} 真人占满所有槽位，等待空位或机器人后自动播放。"
+		"zho"		"{G}[點歌]{D} 真人佔滿所有欄位，等待空位或機器人後自動播放。"
+	}
 	"Extension_Not_Loaded"
 	{
 		"en"		"{G}[Music]{D} Error: voice_audio.ext is not loaded."

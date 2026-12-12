@@ -8,7 +8,7 @@
 #include <clientprefs>
 #define REQUIRE_PLUGIN
 
-#define PLUGIN_VERSION "1.3.0"
+#define PLUGIN_VERSION "1.4.0"
 
 enum struct TrackInfo
 {
@@ -68,7 +68,7 @@ public void OnPluginStart()
 	CreateConVar("sm_voiceaudio_version", PLUGIN_VERSION, "L4D2 Voice Audio plugin version", FCVAR_NOTIFY | FCVAR_DONTRECORD);
 	g_cvEnable = CreateConVar("sm_voiceaudio_enable", "1", "Enable/disable L4D2 Voice Audio plugin (0/1)", FCVAR_NOTIFY, true, 0.0, true, 1.0);
 	g_cvVolume = CreateConVar("sm_voiceaudio_volume", "0.70", "Default playback volume multiplier (0.05 - 2.0)", FCVAR_NONE, true, 0.05, true, 2.0);
-	g_cvSampleRate = CreateConVar("sm_voiceaudio_samplerate", "11025", "Target Speex encoder sample rate (8000 - 22050)", FCVAR_NONE, true, 8000.0, true, 22050.0);
+	g_cvSampleRate = CreateConVar("sm_voiceaudio_samplerate", "11025", "Stock voice clock (fixed 11025 Hz)", FCVAR_NONE, true, 11025.0, true, 11025.0);
 	g_cvQuality = CreateConVar("sm_voiceaudio_quality", "5", "vaudio_speex compression quality (1 - 5)", FCVAR_NONE, true, 1.0, true, 5.0);
 	g_cvMaxSeconds = CreateConVar("sm_voiceaudio_max_seconds", "300", "Maximum playback duration per track in seconds (10 - 1800)", FCVAR_NONE, true, 10.0, true, 1800.0);
 	g_cvMaxQueue = CreateConVar("sm_voiceaudio_max_queue", "10", "Maximum number of queued tracks (1 - 50)", FCVAR_NONE, true, 1.0, true, 50.0);
@@ -79,6 +79,7 @@ public void OnPluginStart()
 	g_cvSkipRatio = CreateConVar("sm_voiceaudio_skip_ratio", "0.50", "Fraction of unmuted human players required to vote-skip (0.1 - 1.0)", FCVAR_NONE, true, 0.1, true, 1.0);
 	g_cvVoiceTip = CreateConVar("sm_voiceaudio_voice_tip", "1", "Remind players on join about enabling in-game voice volume (0/1)", FCVAR_NONE, true, 0.0, true, 1.0);
 
+	g_cvEnable.AddChangeHook(OnConVarChanged);
 	g_cvVolume.AddChangeHook(OnConVarChanged);
 	g_cvQuality.AddChangeHook(OnConVarChanged);
 
@@ -156,7 +157,11 @@ public void OnConVarChanged(ConVar convar, const char[] oldValue, const char[] n
 		return;
 	}
 
-	if (convar == g_cvVolume)
+	if (convar == g_cvEnable && !g_cvEnable.BoolValue)
+	{
+		StopAndClearQueue();
+	}
+	else if (convar == g_cvVolume)
 	{
 		VoiceAudio_SetVolume(g_cvVolume.FloatValue);
 	}
@@ -671,6 +676,7 @@ public void VoiceAudio_OnPlaybackStarted(const char[] url, const char[] resolved
 
 public void VoiceAudio_OnPlaybackFinished(VoiceAudioFinishReason reason, const char[] errorMsg)
 {
+	if (!g_bHasActiveTrack) return;
 	if (reason != VoiceFinish_Completed && reason != VoiceFinish_Stopped)
 	{
 		BroadcastTranslated("Playback_Error", g_CurrentTrack.title, errorMsg[0] ? errorMsg : "Unknown error");
@@ -722,16 +728,14 @@ void EnqueueTrack(int client, TrackInfo track)
 
 void PlayNextInQueue()
 {
-	if (g_Queue == null || g_Queue.Length == 0 || !g_cvEnable.BoolValue)
+	while (g_Queue != null && g_Queue.Length && g_cvEnable.BoolValue && !g_bHasActiveTrack)
 	{
-		return;
+		TrackInfo next;
+		g_Queue.GetArray(0, next, sizeof(next));
+		g_Queue.Erase(0);
+		int requester = next.requesterUserId > 0 ? GetClientOfUserId(next.requesterUserId) : 0;
+		StartTrack(next, requester);
 	}
-
-	TrackInfo next;
-	g_Queue.GetArray(0, next, sizeof(next));
-	g_Queue.Erase(0);
-	int requester = (next.requesterUserId > 0) ? GetClientOfUserId(next.requesterUserId) : 0;
-	StartTrack(next, requester);
 }
 
 void StartTrack(TrackInfo track, int notifyClient)
@@ -759,10 +763,19 @@ void StartTrack(TrackInfo track, int notifyClient)
 		VoiceAudio_GetLastError(err, sizeof(err));
 		BroadcastTranslated("Playback_Error", track.title, err[0] ? err : "Failed to start");
 		g_bHasActiveTrack = false;
-		PlayNextInQueue();
 	}
 	else if (notifyClient > 0 && IsValidHuman(notifyClient))
 	{
+		bool available = false;
+		for (int i = 1; i <= MaxClients; i++)
+		{
+			if (!IsClientConnected(i) || (IsClientInGame(i) && IsFakeClient(i)))
+			{
+				available = true;
+				break;
+			}
+		}
+		if (!available) ReplyTranslated(notifyClient, "Wait_Sender");
 		ReplyTranslated(notifyClient, "Track_Loading", track.title);
 	}
 }

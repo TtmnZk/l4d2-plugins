@@ -32,7 +32,6 @@ public:
 
 	bool Initialize(int quality, std::string &errOut);
 	void Shutdown();
-	bool SetQuality(int quality);
 	void Reset();
 
 	bool IsInitialized() const { return m_pCodec != nullptr; }

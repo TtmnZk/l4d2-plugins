@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <stdexcept>
+#include <chrono>
 #include <cstring>
 
 #define DR_MP3_IMPLEMENTATION
@@ -62,7 +64,7 @@ namespace
 		{
 			sz = limit - offset;
 		}
-		if (sz < hdrLen || offset + sz > limit)
+		if (sz < hdrLen || sz > limit - offset)
 		{
 			return false;
 		}
@@ -141,6 +143,14 @@ namespace
 
 	struct Mp4ParsedData
 	{
+		const std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+		size_t budget = 500000;
+		void Consume(size_t count)
+		{
+			if (count > budget || std::chrono::steady_clock::now() > deadline)
+				throw std::runtime_error("MP4 parsing budget exceeded");
+			budget -= count;
+		}
 		std::vector<uint8_t> asc;
 		uint32_t trexDefaultSampleSize = 0;
 		std::vector<AudioDecoder::AacSampleSlice> samples;
@@ -157,12 +167,14 @@ namespace
 		std::vector<StscEntry> stscEntries;
 	};
 
-	void ParseBoxTree(const uint8_t *buf, size_t start, size_t end, size_t currentMoofStart, Mp4ParsedData &out)
+	void ParseBoxTree(const uint8_t *buf, size_t start, size_t end, size_t currentMoofStart, Mp4ParsedData &out, unsigned depth = 0)
 	{
+		if (depth > 16) throw std::runtime_error("MP4 nesting limit exceeded");
 		size_t pos = start;
 		BoxHeader box;
 		while (ReadBoxHeader(buf, pos, end, box))
 		{
+			out.Consume(1);
 			const uint8_t *typePtr = buf + box.boxStart + 4;
 			const size_t pStart = box.payloadStart;
 			const size_t pLen = box.boxEnd - box.payloadStart;
@@ -171,11 +183,11 @@ namespace
 				FourCCEq(typePtr, "mdia") || FourCCEq(typePtr, "minf") ||
 				FourCCEq(typePtr, "stbl") || FourCCEq(typePtr, "mvex"))
 			{
-				ParseBoxTree(buf, pStart, box.boxEnd, currentMoofStart, out);
+				ParseBoxTree(buf, pStart, box.boxEnd, currentMoofStart, out, depth + 1);
 			}
 			else if (FourCCEq(typePtr, "moof"))
 			{
-				ParseBoxTree(buf, pStart, box.boxEnd, box.boxStart, out);
+				ParseBoxTree(buf, pStart, box.boxEnd, box.boxStart, out, depth + 1);
 			}
 			else if (FourCCEq(typePtr, "traf"))
 			{
@@ -188,6 +200,7 @@ namespace
 				BoxHeader child;
 				while (ReadBoxHeader(buf, tpos, box.boxEnd, child))
 				{
+					out.Consume(1);
 					const uint8_t *ct = buf + child.boxStart + 4;
 					const size_t cp = child.payloadStart;
 					const size_t clen = child.boxEnd - child.payloadStart;
@@ -219,6 +232,7 @@ namespace
 					{
 						uint32_t flags = ReadBE32(buf + cp) & 0x00FFFFFF;
 						uint32_t sampleCount = ReadBE32(buf + cp + 4);
+						out.Consume(sampleCount);
 						size_t c = cp + 8;
 
 						if ((flags & 0x000001) && c + 4 <= child.boxEnd)
@@ -259,6 +273,7 @@ namespace
 
 							if (ssz > 0)
 							{
+								if (curSampleOffset > UINT32_MAX) throw std::runtime_error("MP4 offset overflow");
 								out.samples.push_back({ static_cast<size_t>(curSampleOffset), static_cast<size_t>(ssz) });
 								curSampleOffset += ssz;
 							}
@@ -278,6 +293,7 @@ namespace
 				size_t epos = pStart + 8;
 				for (uint32_t ei = 0; ei < entryCount; ++ei)
 				{
+					out.Consume(1);
 					BoxHeader entry;
 					if (!ReadBoxHeader(buf, epos, box.boxEnd, entry)) break;
 					const uint8_t *et = buf + entry.boxStart + 4;
@@ -288,7 +304,7 @@ namespace
 						size_t subStart = entry.payloadStart + 28 + extra;
 						if (subStart < entry.boxEnd)
 						{
-							ParseBoxTree(buf, subStart, entry.boxEnd, currentMoofStart, out);
+							ParseBoxTree(buf, subStart, entry.boxEnd, currentMoofStart, out, depth + 1);
 						}
 					}
 					epos = entry.boxEnd;
@@ -305,6 +321,7 @@ namespace
 			{
 				uint32_t uniformSz = ReadBE32(buf + pStart + 4);
 				uint32_t count = ReadBE32(buf + pStart + 8);
+				out.Consume(count);
 				out.stszUniformSize = uniformSz;
 				if (uniformSz == 0)
 				{
@@ -323,6 +340,7 @@ namespace
 			else if (FourCCEq(typePtr, "stco") && pLen >= 8)
 			{
 				uint32_t count = ReadBE32(buf + pStart + 4);
+				out.Consume(count);
 				out.stcoOffsets.clear();
 				out.stcoOffsets.reserve(std::min<uint32_t>(count, 500000));
 				for (uint32_t i = 0; i < count && pStart + 8 + (i + 1) * 4 <= box.boxEnd; ++i)
@@ -333,6 +351,7 @@ namespace
 			else if (FourCCEq(typePtr, "co64") && pLen >= 8)
 			{
 				uint32_t count = ReadBE32(buf + pStart + 4);
+				out.Consume(count);
 				out.stcoOffsets.clear();
 				out.stcoOffsets.reserve(std::min<uint32_t>(count, 500000));
 				for (uint32_t i = 0; i < count && pStart + 8 + (i + 1) * 8 <= box.boxEnd; ++i)
@@ -343,6 +362,7 @@ namespace
 			else if (FourCCEq(typePtr, "stsc") && pLen >= 8)
 			{
 				uint32_t count = ReadBE32(buf + pStart + 4);
+				out.Consume(count);
 				out.stscEntries.clear();
 				for (uint32_t i = 0; i < count && pStart + 8 + (i + 1) * 12 <= box.boxEnd; ++i)
 				{
@@ -367,11 +387,6 @@ AudioDecoder::AudioDecoder()
 	, m_SrcSampleRate(0)
 	, m_SrcChannels(0)
 	, m_TargetSampleRate(11025)
-	, m_SrcMonoReadPos(0)
-	, m_ResampleFrac(0.0)
-	, m_PrevSample(0)
-	, m_HasPrevSample(false)
-	, m_Eof(false)
 {
 }
 
@@ -383,7 +398,15 @@ AudioDecoder::~AudioDecoder()
 bool AudioDecoder::OpenMp4Aac(std::string &errOut)
 {
 	Mp4ParsedData parsed;
-	ParseBoxTree(m_Data.data(), 0, m_Data.size(), 0, parsed);
+	try
+	{
+		ParseBoxTree(m_Data.data(), 0, m_Data.size(), 0, parsed);
+	}
+	catch (const std::runtime_error &ex)
+	{
+		errOut = ex.what();
+		return false;
+	}
 
 	if (parsed.asc.empty())
 	{
@@ -394,32 +417,27 @@ bool AudioDecoder::OpenMp4Aac(std::string &errOut)
 	// If fragmented samples weren't found, reconstruct from stbl (stsz + stco + stsc)
 	if (parsed.samples.empty() && !parsed.stszSizes.empty() && !parsed.stcoOffsets.empty() && !parsed.stscEntries.empty())
 	{
-		size_t sampleIdx = 0;
+		size_t sampleIdx = 0, run = 0;
 		const size_t totalSamples = parsed.stszSizes.size();
 		const size_t numChunks = parsed.stcoOffsets.size();
 
 		for (size_t chunkIdx = 0; chunkIdx < numChunks && sampleIdx < totalSamples; ++chunkIdx)
 		{
 			uint32_t oneBasedChunk = static_cast<uint32_t>(chunkIdx + 1);
-			uint32_t spc = parsed.stscEntries[0].samplesPerChunk;
-			for (size_t ri = 0; ri < parsed.stscEntries.size(); ++ri)
-			{
-				if (parsed.stscEntries[ri].firstChunk <= oneBasedChunk)
-				{
-					spc = parsed.stscEntries[ri].samplesPerChunk;
-				}
-				else
-				{
-					break;
-				}
-			}
-
+			while (run + 1 < parsed.stscEntries.size() && parsed.stscEntries[run + 1].firstChunk <= oneBasedChunk)
+				++run;
+			uint32_t spc = parsed.stscEntries[run].samplesPerChunk;
 			uint64_t offset = parsed.stcoOffsets[chunkIdx];
 			for (uint32_t k = 0; k < spc && sampleIdx < totalSamples; ++k)
 			{
 				uint32_t sz = parsed.stszSizes[sampleIdx++];
 				if (sz > 0)
 				{
+					if (offset > m_Data.size() || sz > m_Data.size() - offset)
+					{
+						errOut = "AAC sample outside file";
+						return false;
+					}
 					parsed.samples.push_back({ static_cast<size_t>(offset), static_cast<size_t>(sz) });
 					offset += sz;
 				}
@@ -554,11 +572,7 @@ bool AudioDecoder::OpenMemory(std::vector<uint8_t> &&encodedBytes, int targetSam
 	}
 
 	m_ScratchInterleaved.resize(2048 * static_cast<size_t>(std::max(1, m_SrcChannels)));
-	m_SrcMonoBuf.clear();
-	m_SrcMonoReadPos = 0;
-	m_ResampleFrac = 0.0;
-	m_PrevSample = 0;
-	m_HasPrevSample = false;
+	m_InputPos = 0;
 	m_Eof = false;
 	return true;
 }
@@ -591,8 +605,10 @@ void AudioDecoder::Close()
 	m_AacCarry.clear();
 	m_AacCarryPos = 0;
 	m_ScratchInterleaved.clear();
-	m_SrcMonoBuf.clear();
-	m_SrcMonoReadPos = 0;
+	m_Input.clear();
+	if (m_Resampler) speex_resampler_destroy(m_Resampler);
+	m_Resampler = nullptr;
+	m_FilterRate = 0;
 }
 
 int AudioDecoder::ReadDecodedMonoChunk(int16_t *outMono, int maxFrames)
@@ -647,6 +663,7 @@ int AudioDecoder::ReadDecodedMonoChunk(int16_t *outMono, int maxFrames)
 	else if (m_Type == Format_MP4_AAC)
 	{
 		auto hDec = static_cast<NeAACDecHandle>(m_Aac);
+		int attempts = 0;
 		while (m_AacCarryPos >= m_AacCarry.size())
 		{
 			m_AacCarry.clear();
@@ -657,8 +674,9 @@ int AudioDecoder::ReadDecodedMonoChunk(int16_t *outMono, int maxFrames)
 				return 0;
 			}
 
+			if (++attempts > 64) return -1;
 			const AacSampleSlice &sl = m_AacSamples[m_AacSampleIndex++];
-			if (sl.offset + sl.size > m_Data.size() || sl.size == 0)
+			if (sl.offset > m_Data.size() || sl.size > m_Data.size() - sl.offset || sl.size == 0)
 			{
 				continue;
 			}
@@ -707,93 +725,58 @@ int AudioDecoder::ReadDecodedMonoChunk(int16_t *outMono, int maxFrames)
 
 int AudioDecoder::ReadMonoResampled(int16_t *outSamples, int maxOutSamples, float volume)
 {
-	if (m_Type == Format_None || outSamples == nullptr || maxOutSamples <= 0)
-	{
+	if (m_Type == Format_None || !outSamples || maxOutSamples <= 0 || !std::isfinite(volume))
 		return -1;
-	}
 
 	int produced = 0;
-
-	auto clampSample = [volume](double sample) -> int16_t {
-		double scaled = sample * static_cast<double>(volume);
-		if (scaled > 32767.0) return 32767;
-		if (scaled < -32768.0) return -32768;
-		return static_cast<int16_t>(scaled);
-	};
-
 	while (produced < maxOutSamples)
 	{
-		while (m_SrcMonoReadPos + 2 > m_SrcMonoBuf.size() && !m_Eof)
+		if (m_InputPos == m_Input.size())
 		{
-			if (m_SrcMonoReadPos > 0 && !m_SrcMonoBuf.empty())
+			if (m_Eof) break;
+			int16_t mono[2048];
+			int got = ReadDecodedMonoChunk(mono, 2048);
+			if (got < 0 || m_SrcSampleRate < 4000 || m_SrcSampleRate > 192000) return -1;
+			// HE-AAC may report the actual sample rate only after its first frame.
+			if (!m_Resampler)
 			{
-				size_t consume = std::min(m_SrcMonoReadPos, m_SrcMonoBuf.size());
-				size_t rem = m_SrcMonoBuf.size() - consume;
-				if (rem > 0)
-				{
-					std::memmove(m_SrcMonoBuf.data(), m_SrcMonoBuf.data() + consume, rem * sizeof(int16_t));
-				}
-				m_SrcMonoBuf.resize(rem);
-				m_SrcMonoReadPos -= consume;
+				if (!got) return 0;
+				int err = 0;
+				m_Resampler = speex_resampler_init(1, m_SrcSampleRate, m_TargetSampleRate, 9, &err);
+				if (!m_Resampler || err) return -1;
+				speex_resampler_skip_zeros(m_Resampler);
+				m_FilterRate = m_SrcSampleRate;
 			}
-
-			size_t oldSz = m_SrcMonoBuf.size();
-			m_SrcMonoBuf.resize(oldSz + 2048);
-			int got = ReadDecodedMonoChunk(m_SrcMonoBuf.data() + oldSz, 2048);
-			if (got <= 0)
+			if (m_FilterRate != m_SrcSampleRate)
 			{
-				m_SrcMonoBuf.resize(oldSz);
-				m_Eof = true;
+				if (speex_resampler_set_rate(m_Resampler, m_SrcSampleRate, m_TargetSampleRate)) return -1;
+				m_FilterRate = m_SrcSampleRate;
 			}
+			m_InputPos = 0;
+			if (got) m_Input.assign(mono, mono + got);
 			else
 			{
-				m_SrcMonoBuf.resize(oldSz + static_cast<size_t>(got));
+				m_Eof = true;
+				m_Input.assign(speex_resampler_get_input_latency(m_Resampler), 0.0f);
+				if (m_Input.empty()) break;
 			}
 		}
 
-		if (m_SrcMonoReadPos >= m_SrcMonoBuf.size())
+		float filtered[512];
+		unsigned in = static_cast<unsigned>(m_Input.size() - m_InputPos);
+		unsigned out = std::min(512, maxOutSamples - produced);
+		if (speex_resampler_process_float(m_Resampler, 0, m_Input.data() + m_InputPos,
+			&in, filtered, &out) || (!in && !out)) return -1;
+		m_InputPos += in;
+		for (unsigned i = 0; i < out; ++i)
 		{
-			break;
-		}
-
-		if (!m_HasPrevSample)
-		{
-			m_PrevSample = m_SrcMonoBuf[m_SrcMonoReadPos];
-			m_HasPrevSample = true;
-		}
-
-		const double step = static_cast<double>(m_SrcSampleRate) / static_cast<double>(m_TargetSampleRate);
-
-		while (produced < maxOutSamples)
-		{
-			size_t idx0 = m_SrcMonoReadPos;
-			size_t idx1 = idx0 + 1;
-			if (idx0 >= m_SrcMonoBuf.size())
-			{
-				break;
-			}
-			int16_t s0 = m_SrcMonoBuf[idx0];
-			int16_t s1 = (idx1 < m_SrcMonoBuf.size()) ? m_SrcMonoBuf[idx1] : s0;
-
-			if (idx1 >= m_SrcMonoBuf.size() && !m_Eof)
-			{
-				break;
-			}
-
-			double interp = static_cast<double>(s0) * (1.0 - m_ResampleFrac) + static_cast<double>(s1) * m_ResampleFrac;
-			outSamples[produced++] = clampSample(interp);
-
-			m_ResampleFrac += step;
-			size_t advance = static_cast<size_t>(m_ResampleFrac);
-			m_ResampleFrac -= static_cast<double>(advance);
-			m_SrcMonoReadPos += advance;
-
-			if (m_Eof && m_SrcMonoReadPos >= m_SrcMonoBuf.size())
-			{
-				break;
-			}
+			float sample = filtered[i] * volume;
+			constexpr float knee = 28000.0f;
+			constexpr float headroom = 32767.0f - knee;
+			if (std::fabs(sample) > knee)
+				sample = std::copysign(knee + headroom * std::tanh((std::fabs(sample) - knee) / headroom), sample);
+			outSamples[produced++] = static_cast<int16_t>(std::lround(sample));
 		}
 	}
-
 	return produced;
 }

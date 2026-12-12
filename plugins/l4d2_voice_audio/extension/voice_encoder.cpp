@@ -30,7 +30,8 @@ bool VoiceEncoder::Initialize(int quality, std::string &errOut)
 
 	if (m_pCodec != nullptr)
 	{
-		return SetQuality(quality);
+		if (m_Quality == quality) return true;
+		Shutdown();
 	}
 
 	CreateInterfaceFn factory = nullptr;
@@ -43,11 +44,8 @@ bool VoiceEncoder::Initialize(int quality, std::string &errOut)
 	HMODULE mod = nullptr;
 	for (const char *path : candidates)
 	{
-		mod = GetModuleHandleA(path);
-		if (mod == nullptr)
-		{
-			mod = LoadLibraryA(path);
-		}
+		// Acquire our own reference even when the engine already loaded this DLL.
+		mod = LoadLibraryA(path);
 		if (mod != nullptr)
 		{
 			break;
@@ -134,30 +132,6 @@ void VoiceEncoder::Shutdown()
 #endif
 		m_hModule = nullptr;
 	}
-}
-
-bool VoiceEncoder::SetQuality(int quality)
-{
-	if (quality < 1) quality = 1;
-	if (quality > 5) quality = 5;
-
-	if (m_pCodec == nullptr)
-	{
-		m_Quality = quality;
-		return true;
-	}
-
-	if (quality == m_Quality)
-	{
-		return true;
-	}
-
-	if (m_pCodec->Init(quality))
-	{
-		m_Quality = quality;
-		return true;
-	}
-	return false;
 }
 
 void VoiceEncoder::Reset()

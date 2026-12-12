@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <string>
 #include <vector>
+#include "speex_resampler.h"
 
 /**
  * Decodes in-memory MP3, OGG Vorbis, or MP4/M4S AAC audio into 16-bit mono PCM
@@ -60,12 +61,11 @@ private:
 	int m_TargetSampleRate;
 
 	std::vector<int16_t> m_ScratchInterleaved;
-	std::vector<int16_t> m_SrcMonoBuf;
-	size_t m_SrcMonoReadPos;
-	double m_ResampleFrac;
-	int16_t m_PrevSample;
-	bool m_HasPrevSample;
-	bool m_Eof;
+	SpeexResamplerState *m_Resampler = nullptr;
+	std::vector<float> m_Input;
+	size_t m_InputPos = 0;
+	int m_FilterRate = 0;
+	bool m_Eof = false;
 };
 
 #endif // _INCLUDE_AUDIO_DECODER_H_

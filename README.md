@@ -9,7 +9,7 @@
 | 插件目录 | 版本 | 平台支持 | 简介 | 详细文档 |
 | :--- | :---: | :--- | :--- | :--- |
 | `plugins/l4d_machine` | **v1.22** | Linux & Windows (SM 1.12+) | **智能机枪（魔改适配版）**：特感 5% / Tank 20% 背负自瞄加特林机枪掉落（机身涂装+顶部核心光点+开火时枪口红色红外激光，掉落时高亮描边、背起时无轮廓）；`!machine`/`!mg` 默认无个人上限，全图 256 个 | [l4d_machine 说明文档](plugins/l4d_machine/README.md) |
-| `plugins/l4d2_voice_audio` | **1.0** | Linux 32-bit (`.so`) & Windows 32-bit (`.dll`) | **连麦语音点歌（完整项目源码 + 扩展）**：包含 C++ 扩展源码、`Dockerfile.linux`、构建脚本与 SourceMod 插件，支持网易云 / osu! / Bilibili / 直链，客户端零下载 | [l4d2_voice_audio 说明文档](plugins/l4d2_voice_audio/README.md) |
+| `plugins/l4d2_voice_audio` | **1.4.0** | Linux 32-bit (`.so`) & Windows 32-bit (`.dll`) | **连麦语音点歌（完整项目源码 + 扩展）**：包含 C++ 扩展源码、`Dockerfile.linux`、构建脚本与 SourceMod 插件，支持网易云 / osu! / Bilibili / 直链，客户端零下载 | [l4d2_voice_audio 说明文档](plugins/l4d2_voice_audio/README.md) |
 | `plugins/l4d2_wheelchair` | **v1.1.0** | Linux & Windows (SM 1.12+) | **电动轮椅载具（零下载）**：原版轮椅模型驾驶，原生预测零卡顿第一人称持枪+准星绑定转向+原版坐姿替身（第一人称隐藏无遮挡、第三人称与队友视角自动可见），常规 `338`/轻按 `Shift` 氮气 `468`（扎针 `1.3x`/`1.8x`）、`Space` 跳跃、`F` 大灯、中键鸣笛、高速撞击碾压、安全屋每名生还者独立 `10%` 刷新（最多 2 辆） | [l4d2_wheelchair 说明文档](plugins/l4d2_wheelchair/README.md) |
 
 ---
@@ -33,14 +33,13 @@
    ```cfg
    sv_voiceenable 1
    sv_voicecodec vaudio_speex
-   sv_voicequality 5
    ```
    > Linux 服务端需确保系统存在 32 位 `libcurl`（大多数面板镜像已内置；Debian/Ubuntu 可安装 `libcurl4:i386`）。
 2. 重启地图或在控制台执行：
    ```text
    sm plugins list
    ```
-   确认列表中出现 `Machine`（`1.22`）、`L4D2 Voice Audio` 和 `[L4D2] Electric Wheelchair`（`1.1.0`）即表示安装成功。
+   确认列表中出现 `Machine`（`1.22`）、`L4D2 Voice Audio Streamer` 和 `[L4D2] Electric Wheelchair`（`1.1.0`）即表示安装成功。
 
 ---
 

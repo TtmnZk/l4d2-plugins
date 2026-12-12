@@ -3,6 +3,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <deque>
 #include <mutex>
@@ -67,32 +68,35 @@ public:
 	);
 
 private:
-	void WorkerLoop(uint64_t jobId, std::string url, int sampleRate, int maxSeconds);
-	void JoinWorker();
+	struct Job
+	{
+		std::string url;
+		int maxSeconds;
+	};
+	void WorkerLoop();
+	void Encode(const Job &job);
+	void ResetLocked();
+	void FinishLocked(FinishReason reason, const std::string &error = {});
 
 	std::thread m_Worker;
-	std::atomic<uint64_t> m_JobCounter;
-	std::atomic<bool> m_CancelFlag;
-	std::atomic<bool> m_Loading;
-	std::atomic<bool> m_Playing;
-	std::atomic<bool> m_WorkerDone;
+	std::atomic<bool> m_CancelFlag{false};
+	std::atomic<bool> m_Loading{false};
+	std::atomic<bool> m_Playing{false};
+	std::atomic<float> m_Volume{0.7f};
+	std::atomic<int> m_Quality{5};
 
-	std::atomic<float> m_Volume;
-	std::atomic<int> m_Quality;
-	std::atomic<int> m_ActiveSampleRate;
-
-	std::mutex m_QueueMutex;
+	std::mutex m_Mutex;
+	std::condition_variable m_Wake;
+	Job m_Next{};
+	bool m_Shutdown = false;
+	bool m_WorkerDone = false;
 	std::deque<std::vector<uint8_t>> m_FrameQueue;
 	std::string m_LastError;
-
-	std::mutex m_EventMutex;
 	StreamEvent m_PendingEvent;
-
-	bool m_ClockActive;
 	std::chrono::steady_clock::time_point m_LastTickTime;
-	double m_FrameAccumulatorSec;
-
+	bool m_ClockActive = false;
+	double m_FrameAccumulatorSec = 0;
 	VoiceEncoder m_Encoder;
 };
 
-#endif // _INCLUDE_AUDIO_STREAMER_H_
+#endif
