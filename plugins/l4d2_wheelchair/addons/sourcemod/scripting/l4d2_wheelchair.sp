@@ -8,7 +8,7 @@
 // Optional native from left4dhooks for authentic Special Infected stagger on ram
 native void L4D_StaggerPlayer(int target, int source_ent, float vecSource[3]);
 
-#define PLUGIN_VERSION "1.1.0"
+#define PLUGIN_VERSION "1.2.0"
 #define MAX_WHEELCHAIRS 32
 
 #define MODEL_WHEELCHAIR "models/props_unique/wheelchair01.mdl"
@@ -54,6 +54,8 @@ enum struct Wheelchair
 	float lastMotorUpdate;
 	float lastSparkTime;
 	float lastRamCheck;
+	float nextSlopeCheck;
+	float slope;
 	float lastHudUpdate;
 	float mountTime;
 }
@@ -61,6 +63,14 @@ enum struct Wheelchair
 Wheelchair g_Wheelchairs[MAX_WHEELCHAIRS];
 
 int g_iClientVeh[MAXPLAYERS + 1];
+int g_iPose[MAXPLAYERS + 1];
+RenderMode g_OriginalRender[MAXPLAYERS + 1];
+float g_fOriginalScale[MAXPLAYERS + 1];
+float g_fAppliedScale[MAXPLAYERS + 1];
+int g_iCandidateTick = -1;
+int g_iCandidateRefs[2049];
+int g_iCandidateCount;
+int g_iWitchStart;
 float g_fLastSpawnTime[MAXPLAYERS + 1];
 float g_fLastHornTime[MAXPLAYERS + 1];
 bool g_bWasAirborne[MAXPLAYERS + 1];
@@ -206,6 +216,7 @@ public void OnPluginStart()
 	g_cvSeatPose.AddChangeHook(OnSeatPoseChanged);
 
 	InitAllState();
+	CreateTimer(0.5, Timer_CollectInvalid, _, TIMER_REPEAT);
 
 	// Support late plugin load
 	for (int i = 1; i <= MaxClients; i++)
@@ -248,6 +259,21 @@ public void OnMapStart()
 	ResetRamCooldowns();
 }
 
+public Action Timer_CollectInvalid(Handle timer)
+{
+	for (int i = 0; i < MAX_WHEELCHAIRS; i++)
+	{
+		if (g_Wheelchairs[i].active && EntRefToEntIndex(g_Wheelchairs[i].entRef) == INVALID_ENT_REFERENCE)
+			DestroyWheelchair(i, false);
+	}
+	return Plugin_Continue;
+}
+
+public void OnMapEnd()
+{
+	DestroyAllWheelchairs();
+}
+
 public void OnPluginEnd()
 {
 	DestroyAllWheelchairs();
@@ -269,7 +295,7 @@ public void OnClientDisconnect(int client)
 	int slot = g_iClientVeh[client];
 	if (slot >= 0)
 	{
-		DismountWheelchair(client, false, true);
+		DismountWheelchair(client, true, true);
 	}
 	RestoreRiderVisibility(client);
 	RestoreClientMoveScale(client);
@@ -288,7 +314,7 @@ public void OnSeatPoseChanged(ConVar convar, const char[] oldValue, const char[]
 {
 	for (int i = 0; i < MAX_WHEELCHAIRS; i++)
 	{
-		if (g_Wheelchairs[i].active && g_Wheelchairs[i].driver > 0 && IsClientInGame(g_Wheelchairs[i].driver))
+		if (g_Wheelchairs[i].active && g_Wheelchairs[i].driver > 0 && IsClientInGame(g_Wheelchairs[i].driver) && g_iPose[g_Wheelchairs[i].driver] < 0)
 		{
 			CreateRiderDummy(i, g_Wheelchairs[i].driver);
 			SyncWheelchairVisual(i, g_Wheelchairs[i].driver, 0.0, 0.0);
@@ -312,6 +338,7 @@ void InitAllState()
 void ResetClientState(int client)
 {
 	g_iClientVeh[client] = -1;
+	g_iPose[client] = -1;
 	g_fLastSpawnTime[client] = 0.0;
 	g_fLastHornTime[client] = 0.0;
 	g_bWasAirborne[client] = false;
@@ -351,12 +378,15 @@ void ClearWheelchairSlot(int slot)
 	g_Wheelchairs[slot].lastMotorUpdate = 0.0;
 	g_Wheelchairs[slot].lastSparkTime = 0.0;
 	g_Wheelchairs[slot].lastRamCheck = 0.0;
+	g_Wheelchairs[slot].nextSlopeCheck = 0.0;
+	g_Wheelchairs[slot].slope = 0.0;
 	g_Wheelchairs[slot].lastHudUpdate = 0.0;
 	g_Wheelchairs[slot].mountTime = 0.0;
 }
 
 void ResetRamCooldowns()
 {
+	g_iCandidateTick = -1;
 	for (int i = 0; i < sizeof(g_fEntityRamCooldown); i++)
 	{
 		g_fEntityRamCooldown[i] = 0.0;
@@ -600,7 +630,10 @@ public Action Cmd_SpawnWheelchair(int client, int args)
 
 	float dist = (frac < 1.0) ? (72.0 * frac - 24.0) : 64.0;
 	if (dist < 36.0)
-		dist = 36.0;
+	{
+		PrintToChat(client, "前方空间不足，请换个位置召唤。");
+		return Plugin_Handled;
+	}
 
 	float clientOrigin[3];
 	GetClientAbsOrigin(client, clientOrigin);
@@ -608,7 +641,7 @@ public Action Cmd_SpawnWheelchair(int client, int args)
 	probe[1] = clientOrigin[1] + fwd[1] * dist;
 	probe[2] = clientOrigin[2] + 36.0;
 
-	if (!FindSafeGroundSpot(probe, spawnPos, client))
+	if (!FindSafeGroundSpot(probe, spawnPos, client) || !IsFarFromOtherWheelchairs(spawnPos, 48.0))
 	{
 		PrintToChat(client, "\x04[电动轮椅]\x01 前方空间不足或有障碍物，请换个开阔位置召唤。");
 		return Plugin_Handled;
@@ -693,6 +726,11 @@ public Action Cmd_ToggleLight(int client, int args)
 	return Plugin_Handled;
 }
 
+int RiderPose(int client)
+{
+	return g_iPose[client] < 0 ? g_cvSeatPose.IntValue : g_iPose[client];
+}
+
 public Action Cmd_SeatPose(int client, int args)
 {
 	if (client <= 0 || !IsClientInGame(client))
@@ -706,20 +744,27 @@ public Action Cmd_SeatPose(int client, int args)
 
 	if (args < 1)
 	{
-		PrintToChat(client, "\x04[电动轮椅]\x01 当前坐姿: \x03%d\x01 | 用法: \x03!wcpose <0~4>\x01 (0=关闭 1=靠坐举枪 2=靠坐休闲 3=小黑屋蜷坐 4=半蹲持枪)", g_cvSeatPose.IntValue);
+		PrintToChat(client, "\x04[电动轮椅]\x01 当前坐姿: \x03%d\x01 | 用法: \x03!wcpose <0~4>\x01 (0=关闭 1=靠坐举枪 2=靠坐休闲 3=小黑屋蜷坐 4=半蹲持枪)", RiderPose(client));
 		return Plugin_Handled;
 	}
 
 	char arg[16];
 	GetCmdArg(1, arg, sizeof(arg));
 	int mode = StringToInt(arg);
-	if (mode < 0 || mode > 4)
+	if (strlen(arg) != 1 || arg[0] < '0' || arg[0] > '4')
 	{
 		PrintToChat(client, "\x04[电动轮椅]\x01 请输入 0~4 之间的数字。");
 		return Plugin_Handled;
 	}
 
-	g_cvSeatPose.IntValue = mode;
+	if (g_iPose[client] == mode) return Plugin_Handled;
+	g_iPose[client] = mode;
+	int slot = g_iClientVeh[client];
+	if (slot >= 0)
+	{
+		CreateRiderDummy(slot, client);
+		SyncWheelchairVisual(slot, client, 0.0, 0.0);
+	}
 	char poseLabel[48];
 	switch (mode)
 	{
@@ -729,7 +774,7 @@ public Action Cmd_SeatPose(int client, int args)
 		case 3: strcopy(poseLabel, sizeof(poseLabel), "小黑屋蜷坐 (Idle_Rescue_01c)");
 		case 4: strcopy(poseLabel, sizeof(poseLabel), "半蹲持枪 (Idle_Crouching_Rifle)");
 	}
-	PrintToChat(client, "\x04[电动轮椅]\x01 已切换轮椅坐姿为 \x03%d\x01: %s", mode, poseLabel);
+	PrintToChat(client, "\x04[电动轮椅]\x01 已切换你的轮椅坐姿为 \x03%d\x01: %s", mode, poseLabel);
 	return Plugin_Handled;
 }
 
@@ -750,6 +795,7 @@ public Action Cmd_Help(int client, int args)
 
 int SpawnWheelchair(const float pos[3], float yaw, int ownerUserId)
 {
+	if (GetEntityCount() >= 1900) return -1;
 	int slot = -1;
 	for (int i = 0; i < MAX_WHEELCHAIRS; i++)
 	{
@@ -805,16 +851,10 @@ void DestroyWheelchair(int slot, bool explode)
 		return;
 
 	int driver = g_Wheelchairs[slot].driver;
-	if (driver > 0 && driver <= MaxClients && IsClientInGame(driver))
-	{
-		DismountWheelchair(driver, false, false);
-	}
-	KillRiderDummy(slot);
-	if (driver > 0 && driver <= MaxClients)
-	{
-		RestoreRiderVisibility(driver);
-		RestoreClientMoveScale(driver);
-	}
+	if (driver > 0 && driver <= MaxClients && g_iClientVeh[driver] == slot)
+		DetachRider(slot, driver);
+	else
+		KillRiderDummy(slot);
 
 	int ent = EntRefToEntIndex(g_Wheelchairs[slot].entRef);
 	float pos[3];
@@ -827,6 +867,7 @@ void DestroyWheelchair(int slot, bool explode)
 	}
 
 	KillHeadlights(slot);
+	ClearWheelchairSlot(slot);
 
 	if (explode && hasPos)
 	{
@@ -837,8 +878,6 @@ void DestroyWheelchair(int slot, bool explode)
 	{
 		RemoveEntity(ent);
 	}
-
-	ClearWheelchairSlot(slot);
 }
 
 void DestroyAllWheelchairs()
@@ -984,7 +1023,7 @@ bool MountWheelchair(int client, int slot)
 	int ent = EntRefToEntIndex(g_Wheelchairs[slot].entRef);
 	if (ent == INVALID_ENT_REFERENCE || !IsValidEntity(ent))
 	{
-		ClearWheelchairSlot(slot);
+		DestroyWheelchair(slot, false);
 		return false;
 	}
 
@@ -998,6 +1037,15 @@ bool MountWheelchair(int client, int slot)
 	destPos[1] = chairPos[1];
 	destPos[2] = chairPos[2] + 4.0;
 
+	// Validate standing room before changing the model or moving the rider.
+	float mins[3], maxs[3];
+	GetClientMins(client, mins);
+	GetClientMaxs(client, maxs);
+	Handle room = TR_TraceHullFilterEx(destPos, destPos, mins, maxs, MASK_PLAYERSOLID, TraceFilter_Mount, ent * (MAXPLAYERS + 1) + client);
+	bool blocked = TR_DidHit(room);
+	delete room;
+	if (blocked) return false;
+
 	g_Wheelchairs[slot].driver = client;
 	g_Wheelchairs[slot].yaw = NormalizeAngle(eyeAng[1]);
 	g_Wheelchairs[slot].moveScale = 1.0;
@@ -1008,6 +1056,8 @@ bool MountWheelchair(int client, int slot)
 	g_Wheelchairs[slot].lastHudUpdate = 0.0;
 	g_Wheelchairs[slot].lastMotorUpdate = 0.0;
 	g_Wheelchairs[slot].lastRamCheck = 0.0;
+	g_Wheelchairs[slot].nextSlopeCheck = 0.0;
+	g_Wheelchairs[slot].slope = 0.0;
 
 	// Switch chair model to non-solid while ridden
 	SetEntProp(ent, Prop_Send, "m_nSolidType", 0);
@@ -1041,83 +1091,84 @@ bool MountWheelchair(int client, int slot)
 	return true;
 }
 
-void DismountWheelchair(int client, bool preserveExternalView, bool silent)
+void DetachRider(int slot, int client)
 {
-	if (client <= 0 || client > MaxClients)
-		return;
-
-	int slot = g_iClientVeh[client];
-	if (slot < 0 || slot >= MAX_WHEELCHAIRS)
-	{
-		RestoreRiderVisibility(client);
-		RestoreClientMoveScale(client);
-		g_iClientVeh[client] = -1;
-		return;
-	}
-
-	int ent = EntRefToEntIndex(g_Wheelchairs[slot].entRef);
-	StopMotorSound(slot, ent, client);
-	KillRiderDummy(slot);
-	RestoreRiderVisibility(client);
-	RestoreClientMoveScale(client);
-
-	if (IsClientInGame(client))
-	{
-		if (!preserveExternalView)
-		{
-			ForceFirstPersonView(client);
-		}
-
-		PrintHintText(client, "");
-	}
-
-	if (ent != INVALID_ENT_REFERENCE && IsValidEntity(ent))
-	{
-		if (IsClientInGame(client))
-		{
-			float clientPos[3], groundPos[3];
-			GetClientAbsOrigin(client, clientPos);
-			float probe[3];
-			probe[0] = clientPos[0];
-			probe[1] = clientPos[1];
-			probe[2] = clientPos[2] + 24.0;
-			DropPointToGround(probe, groundPos, client);
-
-			float ang[3];
-			ang[0] = 0.0;
-			ang[1] = NormalizeAngle(g_Wheelchairs[slot].yaw + g_cvModelYawOffset.FloatValue);
-			ang[2] = 0.0;
-			TeleportEntity(ent, groundPos, ang, NULL_VECTOR);
-
-			// Give rider a tiny lift if standing directly on chair bbox
-			float liftPos[3];
-			liftPos[0] = clientPos[0];
-			liftPos[1] = clientPos[1];
-			liftPos[2] = groundPos[2] + 8.0;
-			if (!IsHullBlocked(liftPos, client))
-			{
-				TeleportEntity(client, liftPos, NULL_VECTOR, NULL_VECTOR);
-			}
-		}
-
-		SetEntProp(ent, Prop_Send, "m_nSolidType", 2);
-		SetEntProp(ent, Prop_Send, "m_CollisionGroup", 0);
-		float mins[3] = { -16.0, -16.0, 0.0 };
-		float maxs[3] = { 16.0, 16.0, 36.0 };
-		SetEntPropVector(ent, Prop_Send, "m_vecMins", mins);
-		SetEntPropVector(ent, Prop_Send, "m_vecMaxs", maxs);
-		UpdateWheelchairGlow(slot, true);
-
-		if (!silent)
-		{
-			EmitSoundToAll(SOUND_DISMOUNT, ent, SNDCHAN_AUTO, SNDLEVEL_NORMAL, SND_NOFLAGS, 0.6);
-		}
-	}
-
+	g_iClientVeh[client] = -1;
 	g_Wheelchairs[slot].driver = 0;
 	g_Wheelchairs[slot].moveScale = 1.0;
 	g_Wheelchairs[slot].nitroActive = false;
-	g_iClientVeh[client] = -1;
+	StopMotorSound(slot, EntRefToEntIndex(g_Wheelchairs[slot].entRef), client);
+	KillRiderDummy(slot);
+	RestoreRiderVisibility(client);
+	RestoreClientMoveScale(client);
+}
+
+public bool TraceFilter_Mount(int entity, int mask, any ignored)
+{
+	return entity != ignored / (MAXPLAYERS + 1) && entity != ignored % (MAXPLAYERS + 1);
+}
+
+public bool TraceFilter_Parking(int entity, int mask, any chair)
+{
+	return entity != chair;
+}
+
+bool FindParking(int client, int ent, float yaw, float dest[3])
+{
+	float origin[3], start[3], probe[3];
+	GetClientAbsOrigin(client, origin);
+	start = origin;
+	start[2] += 24.0;
+	float mins[3] = { -17.0, -17.0, 0.0 };
+	float maxs[3] = { 17.0, 17.0, 38.0 };
+	for (int i = 0; i < 8; i++)
+	{
+		float rad = DegToRad(yaw + 90.0 + i * 45.0);
+		probe[0] = start[0] + Cosine(rad) * 60.0;
+		probe[1] = start[1] + Sine(rad) * 60.0;
+		probe[2] = start[2];
+		Handle tr = TR_TraceRayFilterEx(start, probe, MASK_PLAYERSOLID, RayType_EndPoint, TraceFilter_IgnorePlayerAndChairs, client);
+		bool blocked = TR_DidHit(tr);
+		delete tr;
+		if (blocked || !DropPointToGround(probe, dest, client) || FloatAbs(dest[2] - origin[2]) > 24.0)
+			continue;
+		dest[2] += 1.0;
+		tr = TR_TraceHullFilterEx(dest, dest, mins, maxs, MASK_PLAYERSOLID, TraceFilter_Parking, ent);
+		blocked = TR_DidHit(tr);
+		delete tr;
+		if (!blocked) return true;
+	}
+	return false;
+}
+
+void DismountWheelchair(int client, bool preserveExternalView, bool silent)
+{
+	if (client <= 0 || client > MaxClients) return;
+	int slot = g_iClientVeh[client];
+	if (slot < 0 || slot >= MAX_WHEELCHAIRS) return;
+	int ent = EntRefToEntIndex(g_Wheelchairs[slot].entRef);
+	DetachRider(slot, client);
+	if (IsClientInGame(client) && !silent && !preserveExternalView) PrintHintText(client, "");
+
+	float pos[3], ang[3];
+	if (ent == INVALID_ENT_REFERENCE || !IsClientInGame(client)
+		|| !FindParking(client, ent, g_Wheelchairs[slot].yaw, pos))
+	{
+		DestroyWheelchair(slot, false);
+		return;
+	}
+	ang[1] = NormalizeAngle(g_Wheelchairs[slot].yaw + g_cvModelYawOffset.FloatValue);
+	TeleportEntity(ent, pos, ang, NULL_VECTOR);
+	SetEntProp(ent, Prop_Send, "m_nSolidType", 2);
+	SetEntProp(ent, Prop_Send, "m_CollisionGroup", 0);
+	float mins[3] = { -16.0, -16.0, 0.0 };
+	float maxs[3] = { 16.0, 16.0, 36.0 };
+	SetEntPropVector(ent, Prop_Send, "m_vecMins", mins);
+	SetEntPropVector(ent, Prop_Send, "m_vecMaxs", maxs);
+	KillHeadlights(slot);
+	g_Wheelchairs[slot].headlightOn = false;
+	UpdateWheelchairGlow(slot, true);
+	if (!silent) EmitSoundToAll(SOUND_DISMOUNT, ent, SNDCHAN_AUTO, SNDLEVEL_NORMAL, SND_NOFLAGS, 0.6);
 }
 
 // -----------------------------------------------------------------------------
@@ -1381,19 +1432,22 @@ void SyncWheelchairVisual(int slot, int client, float steerDir, float vLat)
 	visPos[2] = pos[2] + g_cvZOffset.FloatValue;
 
 	// Sample ground slope slightly ahead/behind to pitch on ramps
-	float targetPitch = 0.0;
-	if (GetEntityFlags(client) & FL_ONGROUND)
+	float now = GetGameTime();
+	if (!(GetEntityFlags(client) & FL_ONGROUND)) g_Wheelchairs[slot].slope = 0.0;
+	else if (now >= g_Wheelchairs[slot].nextSlopeCheck)
 	{
+		g_Wheelchairs[slot].nextSlopeCheck = now + 0.08;
+		g_Wheelchairs[slot].slope = 0.0;
 		float frontZ = SampleGroundHeight(pos[0] + fwdX * 16.0, pos[1] + fwdY * 16.0, pos[2] + 20.0, client);
 		float backZ = SampleGroundHeight(pos[0] - fwdX * 16.0, pos[1] - fwdY * 16.0, pos[2] + 20.0, client);
 		if (FloatAbs(frontZ - backZ) < 28.0)
 		{
-			targetPitch = RadToDeg(ArcTangent2(backZ - frontZ, 32.0));
+			g_Wheelchairs[slot].slope = RadToDeg(ArcTangent2(backZ - frontZ, 32.0));
 		}
 	}
 	float targetRoll = ClampFloat((-steerDir * 5.0) + (vLat * 0.03), -12.0, 12.0);
 
-	g_Wheelchairs[slot].pitch = g_Wheelchairs[slot].pitch * 0.7 + targetPitch * 0.3;
+	g_Wheelchairs[slot].pitch = g_Wheelchairs[slot].pitch * 0.7 + g_Wheelchairs[slot].slope * 0.3;
 	g_Wheelchairs[slot].roll = g_Wheelchairs[slot].roll * 0.75 + targetRoll * 0.25;
 
 	float visAng[3];
@@ -1446,7 +1500,7 @@ void CreateRiderDummy(int slot, int client)
 		return;
 	}
 
-	int poseMode = g_cvSeatPose.IntValue;
+	int poseMode = RiderPose(client);
 	if (poseMode <= 0)
 	{
 		RestoreRiderVisibility(client);
@@ -1537,6 +1591,7 @@ void CreateRiderDummy(int slot, int client)
 	g_Wheelchairs[slot].dummyRef = EntIndexToEntRef(dummy);
 
 	// Hide rider world model from teammates while keeping first-person viewmodel/weapon visible
+	if (!g_bRiderHidden[client]) g_OriginalRender[client] = GetEntityRenderMode(client);
 	SetEntityRenderMode(client, RENDER_NONE);
 	g_bRiderHidden[client] = true;
 }
@@ -1561,8 +1616,8 @@ void RestoreRiderVisibility(int client)
 
 	if (IsClientInGame(client))
 	{
-		SetEntityRenderMode(client, RENDER_NORMAL);
-		SetEntityRenderColor(client, 255, 255, 255, 255);
+		if (GetEntityRenderMode(client) == RENDER_NONE)
+			SetEntityRenderMode(client, g_OriginalRender[client]);
 	}
 	g_bRiderHidden[client] = false;
 }
@@ -1644,7 +1699,11 @@ void SetClientMoveScale(int client, float scale)
 
 	if (HasEntProp(client, Prop_Send, "m_flLaggedMovementValue"))
 	{
-		SetEntPropFloat(client, Prop_Send, "m_flLaggedMovementValue", ClampFloat(scale, 0.5, 3.5));
+		float current = GetEntPropFloat(client, Prop_Send, "m_flLaggedMovementValue");
+		if (!g_bModifiedMoveScale[client] || FloatAbs(current - g_fAppliedScale[client]) > 0.0001)
+			g_fOriginalScale[client] = current;
+		g_fAppliedScale[client] = ClampFloat(scale, 0.5, 3.5);
+		SetEntPropFloat(client, Prop_Send, "m_flLaggedMovementValue", g_fAppliedScale[client]);
 		g_bModifiedMoveScale[client] = true;
 	}
 }
@@ -1656,7 +1715,8 @@ void RestoreClientMoveScale(int client)
 
 	if (IsClientInGame(client) && HasEntProp(client, Prop_Send, "m_flLaggedMovementValue"))
 	{
-		SetEntPropFloat(client, Prop_Send, "m_flLaggedMovementValue", 1.0);
+		if (FloatAbs(GetEntPropFloat(client, Prop_Send, "m_flLaggedMovementValue") - g_fAppliedScale[client]) <= 0.0001)
+			SetEntPropFloat(client, Prop_Send, "m_flLaggedMovementValue", g_fOriginalScale[client]);
 	}
 	g_bModifiedMoveScale[client] = false;
 }
@@ -1916,6 +1976,21 @@ void ShowWheelchairHud(int client, int slot, float speed, bool boosting)
 // Ramming & Durability / Damage Hooks
 // -----------------------------------------------------------------------------
 
+void CacheRamCandidates()
+{
+	int tick = GetGameTickCount();
+	if (tick == g_iCandidateTick) return;
+	g_iCandidateTick = tick;
+	g_iCandidateCount = 0;
+	int ent = -1;
+	while ((ent = FindEntityByClassname(ent, "infected")) != -1 && g_iCandidateCount < sizeof(g_iCandidateRefs))
+		g_iCandidateRefs[g_iCandidateCount++] = EntIndexToEntRef(ent);
+	g_iWitchStart = g_iCandidateCount;
+	ent = -1;
+	while ((ent = FindEntityByClassname(ent, "witch")) != -1 && g_iCandidateCount < sizeof(g_iCandidateRefs))
+		g_iCandidateRefs[g_iCandidateCount++] = EntIndexToEntRef(ent);
+}
+
 void CheckRamming(int slot, int client, int vehEnt, const float vel[3], float speed)
 {
 	float now = GetGameTime();
@@ -1979,15 +2054,17 @@ void CheckRamming(int slot, int client, int vehEnt, const float vel[3], float sp
 	}
 
 	// 2. Common Infected & Witches
-	RamNonClientClass(slot, client, vehEnt, "infected", bumperPos, dirX, dirY, speedRatio, false, now);
-	RamNonClientClass(slot, client, vehEnt, "witch", bumperPos, dirX, dirY, speedRatio, true, now);
+	CacheRamCandidates();
+	RamNonClientClass(slot, client, vehEnt, bumperPos, dirX, dirY, speedRatio, false, now);
+	RamNonClientClass(slot, client, vehEnt, bumperPos, dirX, dirY, speedRatio, true, now);
 }
 
-void RamNonClientClass(int slot, int client, int vehEnt, const char[] classname, const float bumperPos[3], float dirX, float dirY, float speedRatio, bool isWitch, float now)
+void RamNonClientClass(int slot, int client, int vehEnt, const float bumperPos[3], float dirX, float dirY, float speedRatio, bool isWitch, float now)
 {
-	int ent = -1;
-	while ((ent = FindEntityByClassname(ent, classname)) != -1)
+	int end = isWitch ? g_iCandidateCount : g_iWitchStart;
+	for (int i = isWitch ? g_iWitchStart : 0; i < end; i++)
 	{
+		int ent = EntRefToEntIndex(g_iCandidateRefs[i]);
 		if (ent <= MaxClients || ent >= sizeof(g_fEntityRamCooldown) || !IsValidEntity(ent))
 			continue;
 
@@ -2208,7 +2285,7 @@ bool FindSafeGroundSpot(const float probe[3], float outPos[3], int ignoreClient)
 	if (!DropPointToGround(probe, outPos, ignoreClient))
 		return false;
 
-	return !IsHullBlocked(outPos, ignoreClient);
+	return !IsHullBlocked(outPos);
 }
 
 bool DropPointToGround(const float probe[3], float outPos[3], int ignoreClient)
@@ -2249,7 +2326,7 @@ float SampleGroundHeight(float x, float y, float startZ, int ignoreClient)
 	return startZ - 20.0;
 }
 
-bool IsHullBlocked(const float groundPos[3], int ignoreClient)
+bool IsHullBlocked(const float groundPos[3])
 {
 	float start[3];
 	start[0] = groundPos[0];
@@ -2259,7 +2336,7 @@ bool IsHullBlocked(const float groundPos[3], int ignoreClient)
 	float mins[3] = { -16.0, -16.0, 0.0 };
 	float maxs[3] = { 16.0, 16.0, 42.0 };
 
-	Handle tr = TR_TraceHullFilterEx(start, start, mins, maxs, MASK_PLAYERSOLID, TraceFilter_IgnorePlayerAndChairs, ignoreClient);
+	Handle tr = TR_TraceHullEx(start, start, mins, maxs, MASK_PLAYERSOLID);
 	bool blocked = TR_DidHit(tr);
 	delete tr;
 	return blocked;
