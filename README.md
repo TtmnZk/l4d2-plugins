@@ -85,7 +85,7 @@
 
 在仓库根目录用 SourceMod 1.12 编译机枪、轮椅和双持马格南时，给 `spcomp` 加上 `-i shared/include`。发布包已将公共头文件放入 `addons/sourcemod/scripting/include`。运行时可选安装 [Left 4 DHooks](https://github.com/SilvDev/Left4DHooks)，无需单独下载其编译头文件。
 
-- **GitHub Actions 云编译**：推送代码后 `.github/workflows/build-release.yml` 会自动编译 Linux `.so`、Windows `.dll` 与全部 `.smx`，并打包成 Release 压缩包。
+- **GitHub Actions 云编译与自动发布**：推送代码到 `main` 后 `.github/workflows/build-release.yml` 会自动编译 Linux `.so`、Windows `.dll` 与全部 `.smx` 并上传 Artifact；推送 `v*` 标签（如 `git tag v1.4.1 && git push origin v1.4.1`）还会自动创建或更新对应的 GitHub Release 并附带全部 7 个压缩包。
 - **仅重新打包现有插件与配置**：
   ```bash
   python scripts/package.py
